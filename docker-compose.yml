@@ -1,0 +1,35 @@
+services:
+  omnibox-cast:
+    build:
+      context: .
+      args:
+        # 完整版带 ffmpeg（推荐，HLS 源能转封装给老电视）
+        # 追求体积可以换成 lampon/omnibox:lite，此时没有 ffmpeg，只有 MP4 直链能投
+        BASE_IMAGE: lampon/omnibox:latest
+    image: omnibox-cast:latest
+    container_name: omnibox-cast
+    restart: unless-stopped
+    ports:
+      # 7023：OmniBox 网页本体（和以前一样）
+      # 7024：投屏服务，电视/投影仪必须能访问到这个端口
+      - "7023:7023"
+      - "7024:7024"
+    environment:
+      TZ: Asia/Shanghai
+      CAST_PORT: "7024"
+      # 电视访问不到自动推导的地址时，手动锁死：
+      # CAST_PUBLIC_BASE: http://192.168.1.10:7024
+      # SSDP 搜不到设备时，可以手工填电视的设备描述地址：
+      # CAST_SEED_DEVICES: http://192.168.1.20:49152/description.xml
+      # CAST_LOG_LEVEL: debug
+    volumes:
+      - ./data:/app/data
+
+# ---------------------------------------------------------------------------
+# 电视搜不到？把上面的 ports 整段删掉，改成 host 网络（Linux NAS 推荐）：
+#
+#   network_mode: host
+#
+# 此时容器直接占用宿主机 7023 / 7024；OmniBox 访问 http://NAS:7023，
+# 投屏服务 http://NAS:7024。DLNA 组播在 host 网络下最稳。
+# ---------------------------------------------------------------------------

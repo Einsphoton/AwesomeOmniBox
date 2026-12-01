@@ -1,0 +1,20 @@
+{
+  "name": "omnibox-cast",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OmniBox Cast —— 给 OmniBox 网页播放器加一键投屏（DLNA 电视 / 投影仪）的叠加层",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/ui/capture.mjs",
+    "lint": "node --check src/server.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

@@ -1,0 +1,16 @@
+# NOTICE
+
+本仓库（omnibox-cast）只包含「投屏层」的代码：设备发现、UPnP/DLNA 控制、
+m3u8 重写与流代理、网页注入脚本，均以 MIT 协议开源。
+
+它**不包含** OmniBox 本体的任何代码或二进制：
+
+- OmniBox 由 lampon 发布，闭源分发，官方镜像是 `lampon/omnibox`（Docker Hub）。
+  其 OCI 标签里声明的源码地址 `https://github.com/Lampon/OmniBox` 目前返回 404。
+- 本项目的 Dockerfile 通过 `FROM lampon/omnibox:<tag>` 在**运行时拉取**上游镜像，
+  不重新分发、不反编译、不打包其二进制或前端资源。
+- 上游镜像的版权、商标与使用条款归其作者所有。本项目与上游作者无隶属关系，
+  使用前请自行确认符合当地法律与上游条款，仅建议用于个人家庭场景。
+
+如果你不想构建叠加镜像，也可以只把 `src/`、`web/` 作为独立服务运行，
+它对外只依赖一个普通 HTTP 播放地址。

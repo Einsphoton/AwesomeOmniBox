@@ -1,0 +1,247 @@
+/**
+ * DLNA 投屏：发现 + 播放控制。
+ *
+ * 典型流程：
+ *   SetAVTransportURI -> Play
+ * 之后可以 Pause / Stop / Seek / GetPositionInfo / GetTransportInfo / SetVolume。
+ *
+ * 兼容性坑（都在代码里做了降级）：
+ *   - 部分电视不接受带 DIDL 元数据（CurrentURIMetaData），失败就重试空元数据；
+ *   - 部分电视只认 ConnectionManager，不看 protocolInfo，元数据写得宽松一点；
+ *   - 有些设备 AVTransport 在 embedded device 里，描述解析已经递归处理。
+ */
+import { log as rootLog } from '../log.mjs';
+import { escapeXml } from '../util.mjs';
+import { ssdpDiscover } from './ssdp.mjs';
+import { fetchDevicesFromDescription } from './description.mjs';
+import { invoke, extractTag, parseTimeToSeconds, secondsToTime } from './control.mjs';
+
+const AV_SERVICE = 'urn:schemas-upnp-org:service:AVTransport:1';
+const RC_SERVICE = 'urn:schemas-upnp-org:service:RenderingControl:1';
+
+/** DLNA 播放器对 protocolInfo 比较敏感，尽量给全 */
+const DLNA_FLAGS = '01700000000000000000000000000000';
+
+export function buildProtocolInfo(mime) {
+  return `http-get:*:${mime}:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=${DLNA_FLAGS}`;
+}
+
+export function buildDidlMetadata({ title, url, mime }) {
+  return (
+    '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" ' +
+    'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">' +
+    '<item id="0" parentID="-1" restricted="1">' +
+    `<dc:title>${escapeXml(title || 'OmniBox')}</dc:title>` +
+    '<upnp:class>object.item.videoItem</upnp:class>' +
+    `<res protocolInfo="${buildProtocolInfo(mime)}">${escapeXml(url)}</res>` +
+    '</item></DIDL-Lite>'
+  );
+}
+
+export class DlnaProvider {
+  constructor({ config, log = rootLog }) {
+    this.config = config;
+    this.log = log.child('[dlna]');
+    /** @type {Map<string, object>} */
+    this.devices = new Map();
+    this.lastDiscoverAt = 0;
+    this.discovering = null;
+  }
+
+  /** 服务地址 */
+  #av(device) {
+    const svc = device?.services?.avTransport;
+    if (!svc) throw new Error('该设备不支持 AVTransport，无法投屏');
+    return svc;
+  }
+
+  #rc(device) {
+    return device?.services?.renderingControl;
+  }
+
+  /**
+   * 搜索局域网内的 DLNA 渲染设备。
+   * @param {{refresh?: boolean, timeout?: number}} opts
+   */
+  async discover({ refresh = false, timeout } = {}) {
+    const ttl = this.config.discoveryCache;
+    if (!refresh && Date.now() - this.lastDiscoverAt < ttl && this.devices.size) {
+      return [...this.devices.values()];
+    }
+    if (this.discovering) return this.discovering;
+
+    this.discovering = (async () => {
+      const started = Date.now();
+      const responses = await ssdpDiscover({
+        timeout: timeout || this.config.discoveryTimeout,
+        log: this.log,
+      });
+      this.log.debug(`SSDP 响应 ${responses.length} 条`);
+
+      const locations = new Map();
+      for (const r of responses) locations.set(r.location, r);
+
+      // 手动配置的设备描述地址（SSDP 搜不到时的兜底）
+      for (const url of this.config.seedDevices) {
+        if (!locations.has(url)) locations.set(url, { location: url, ip: '', seed: true });
+      }
+
+      const settled = await Promise.all(
+        [...locations.keys()].map((location) => fetchDevicesFromDescription(location, { log: this.log })),
+      );
+
+      const next = new Map();
+      for (const list of settled) {
+        for (const dev of list) {
+          if (!dev.services.avTransport) continue;
+          next.set(dev.id, dev);
+        }
+      }
+
+      // 合并旧设备：某次搜索漏掉了不至于让列表闪没
+      for (const [id, dev] of this.devices) {
+        if (!next.has(id) && Date.now() - this.lastDiscoverAt < 60_000) next.set(id, dev);
+      }
+
+      this.devices = next;
+      this.lastDiscoverAt = Date.now();
+      this.discovering = null;
+      this.log.info(`发现 ${next.size} 个 DLNA 设备（${Date.now() - started}ms）`);
+      return [...next.values()];
+    })();
+
+    try {
+      return await this.discovering;
+    } finally {
+      this.discovering = null;
+    }
+  }
+
+  get(id) {
+    return this.devices.get(id) || null;
+  }
+
+  /** 对外暴露的精简设备信息 */
+  publicList() {
+    return [...this.devices.values()].map((d) => ({
+      id: d.id,
+      name: d.name,
+      protocol: 'dlna',
+      model: d.model,
+      manufacturer: d.manufacturer,
+      supportsVolume: Boolean(d.services.renderingControl),
+    }));
+  }
+
+  async play(device, { url, mime = 'video/mp4', title = 'OmniBox' }) {
+    const av = this.#av(device);
+    const metadata = buildDidlMetadata({ title, url, mime });
+    try {
+      await invoke(av.url, av.type || AV_SERVICE, 'SetAVTransportURI', {
+        InstanceID: 0,
+        CurrentURI: url,
+        CurrentURIMetaData: metadata,
+      });
+    } catch (err) {
+      this.log.warn('带元数据设置失败，改用空元数据重试', err.message);
+      await invoke(av.url, av.type || AV_SERVICE, 'SetAVTransportURI', {
+        InstanceID: 0,
+        CurrentURI: url,
+        CurrentURIMetaData: '',
+      });
+    }
+    await invoke(av.url, av.type || AV_SERVICE, 'Play', { InstanceID: 0, Speed: '1' });
+    return { ok: true };
+  }
+
+  async pause(device) {
+    const av = this.#av(device);
+    await invoke(av.url, av.type || AV_SERVICE, 'Pause', { InstanceID: 0 });
+    return { ok: true };
+  }
+
+  async resume(device) {
+    const av = this.#av(device);
+    await invoke(av.url, av.type || AV_SERVICE, 'Play', { InstanceID: 0, Speed: '1' });
+    return { ok: true };
+  }
+
+  async stop(device) {
+    const av = this.#av(device);
+    await invoke(av.url, av.type || AV_SERVICE, 'Stop', { InstanceID: 0 });
+    return { ok: true };
+  }
+
+  async seek(device, seconds) {
+    const av = this.#av(device);
+    await invoke(av.url, av.type || AV_SERVICE, 'Seek', {
+      InstanceID: 0,
+      Unit: 'REL_TIME',
+      Target: secondsToTime(seconds),
+    });
+    return { ok: true };
+  }
+
+  async setVolume(device, volume) {
+    const rc = this.#rc(device);
+    if (!rc) return { ok: false, unsupported: true };
+    await invoke(rc.url, rc.type || RC_SERVICE, 'SetVolume', {
+      InstanceID: 0,
+      Channel: 'Master',
+      DesiredVolume: Math.max(0, Math.min(100, Math.round(volume))),
+    });
+    return { ok: true };
+  }
+
+  /** 查询播放状态与进度 */
+  async status(device) {
+    const av = this.#av(device);
+    const out = { transport: 'UNKNOWN', position: 0, duration: 0, volume: null, currentUrl: '' };
+    try {
+      const info = await invoke(
+        av.url,
+        av.type || AV_SERVICE,
+        'GetTransportInfo',
+        { InstanceID: 0 },
+        { timeout: 4000, log: this.log },
+      );
+      out.transport = extractTag(info, 'CurrentTransportState') || 'UNKNOWN';
+    } catch (err) {
+      this.log.debug('GetTransportInfo 失败', err.message);
+    }
+    try {
+      const pos = await invoke(
+        av.url,
+        av.type || AV_SERVICE,
+        'GetPositionInfo',
+        { InstanceID: 0 },
+        { timeout: 4000, log: this.log },
+      );
+      out.position = parseTimeToSeconds(extractTag(pos, 'RelTime'));
+      out.duration = parseTimeToSeconds(extractTag(pos, 'TrackDuration'));
+      out.currentUrl = extractTag(pos, 'TrackURI');
+    } catch (err) {
+      this.log.debug('GetPositionInfo 失败', err.message);
+    }
+    const rc = this.#rc(device);
+    if (rc) {
+      try {
+        const vol = await invoke(
+          rc.url,
+          rc.type || RC_SERVICE,
+          'GetVolume',
+          { InstanceID: 0, Channel: 'Master' },
+          { timeout: 4000, log: this.log },
+        );
+        const value = Number.parseInt(extractTag(vol, 'CurrentVolume'), 10);
+        out.volume = Number.isFinite(value) ? value : null;
+      } catch (err) {
+        this.log.debug('GetVolume 失败', err.message);
+      }
+    }
+    return out;
+  }
+}
+
+export default DlnaProvider;

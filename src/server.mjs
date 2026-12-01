@@ -1,0 +1,422 @@
+/**
+ * 投屏服务（HTTP）：设备发现、发起投屏、播放控制、流中转、前端静态资源。
+ *
+ * 端口默认 7024，和上游 OmniBox（7023）分开互不打扰：
+ *   7023 -> OmniBox 本体（Go）
+ *   7024 -> 本服务（Node）
+ */
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { config } from './config.mjs';
+import { log as rootLog } from './log.mjs';
+import { randomId, readJsonBody, sendJson, pathHint } from './util.mjs';
+import { Relay } from './relay.mjs';
+import { DlnaProvider } from './dlna/index.mjs';
+import { Remuxer } from './remux.mjs';
+
+const WEB_DIR = new URL('../web/', import.meta.url);
+const log = rootLog.child('[server]');
+
+/** 当前投屏会话（同一时间只保留一个） */
+let session = null;
+
+const relay = new Relay({
+  secret: config.secret,
+  ttl: config.tokenTtl,
+  userAgent: config.userAgent,
+  referer: config.referer,
+  log,
+});
+
+const dlna = new DlnaProvider({ config, log });
+const remuxer = new Remuxer({ config, log });
+
+const MIME_BY_EXT = [
+  [/\.m3u8?$/i, 'application/vnd.apple.mpegurl'],
+  [/\.mp4$/i, 'video/mp4'],
+  [/\.m4v$/i, 'video/mp4'],
+  [/\.webm$/i, 'video/webm'],
+  [/\.mkv$/i, 'video/x-matroska'],
+  [/\.flv$/i, 'video/x-flv'],
+  [/\.ts$/i, 'video/mp2t'],
+  [/\.mov$/i, 'video/quicktime'],
+  [/\.mp3$/i, 'audio/mpeg'],
+  [/\.aac$/i, 'audio/aac'],
+];
+
+export function guessMime(url) {
+  let pathname = String(url);
+  try {
+    pathname = new URL(url).pathname;
+  } catch {}
+  for (const [re, mime] of MIME_BY_EXT) if (re.test(pathname)) return mime;
+  return 'video/mp4';
+}
+
+function isPlaylist(url) {
+  try {
+    return /\.m3u8?$/i.test(new URL(url).pathname);
+  } catch {
+    return /\.m3u8?$/i.test(String(url));
+  }
+}
+
+function publicBaseFor(req) {
+  if (config.publicBase) return config.publicBase;
+  const proto =
+    String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim() || (req.socket.encrypted ? 'https' : 'http');
+  const host =
+    String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim() ||
+    `127.0.0.1:${config.port}`;
+  return `${proto}://${host}`;
+}
+
+function cors(res) {
+  res.setHeader('access-control-allow-origin', '*');
+  res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
+  res.setHeader('access-control-allow-headers', 'content-type,range');
+  res.setHeader('access-control-expose-headers', 'content-range,content-length');
+}
+
+function devicePublic(d) {
+  return {
+    id: d.id,
+    name: d.name,
+    protocol: d.protocol,
+    model: d.model,
+    manufacturer: d.manufacturer,
+    supportsVolume: Boolean(d.services?.renderingControl),
+  };
+}
+
+async function handleHealth(req, res, base) {
+  sendJson(res, 200, {
+    ok: true,
+    name: 'omnibox-cast',
+    version: config.version,
+    port: config.port,
+    base,
+    capabilities: {
+      dlna: true,
+      remux: remuxer.available,
+    },
+    defaults: {
+      userAgent: config.userAgent,
+      referer: config.referer,
+    },
+  });
+}
+
+async function handleDevices(req, res, url) {
+  const refresh = url.searchParams.get('refresh') === '1';
+  const devices = await dlna.discover({ refresh });
+  sendJson(res, 200, { ok: true, devices: dlna.publicList(), count: devices.length });
+}
+
+async function handleCast(req, res, base) {
+  const body = await readJsonBody(req);
+  const deviceId = String(body.deviceId || '');
+  const rawUrl = String(body.url || '').trim();
+  const title = String(body.title || 'OmniBox').slice(0, 200);
+  const mode = String(body.mode || 'auto');
+  const headers = body.headers && typeof body.headers === 'object' ? body.headers : {};
+
+  if (!/^https?:\/\//i.test(rawUrl)) {
+    sendJson(res, 400, { ok: false, error: '播放地址无效，只支持 http(s) 链接' });
+    return;
+  }
+  if (!deviceId) {
+    sendJson(res, 400, { ok: false, error: '缺少投屏设备' });
+    return;
+  }
+
+  let device = dlna.get(deviceId);
+  if (!device) {
+    await dlna.discover({ refresh: true });
+    device = dlna.get(deviceId);
+  }
+  if (!device) {
+    sendJson(res, 404, { ok: false, error: '设备已离线，请重新搜索' });
+    return;
+  }
+
+  const playlist = isPlaylist(rawUrl);
+  let useRemux = false;
+  if (mode === 'remux') useRemux = true;
+  else if (mode === 'direct') useRemux = false;
+  else useRemux = playlist && remuxer.available;
+
+  if (useRemux && !remuxer.available) {
+    sendJson(res, 400, { ok: false, error: '兼容模式需要容器内安装 ffmpeg（请使用完整版镜像）' });
+    return;
+  }
+
+  const token = relay.tokenFor(rawUrl, headers);
+  // 地址尾巴带扩展名，部分电视靠它判断容器格式
+  const hint = useRemux ? 'stream.ts' : pathHint(rawUrl);
+  const targetUrl = useRemux ? `${base}/ts/${token}/${hint}` : `${base}/r/${token}/${hint}`;
+  const mime = useRemux ? 'video/mpeg' : guessMime(rawUrl);
+
+  // 换设备时先把上一台停掉，避免两台电视同时响
+  if (session && session.deviceId !== device.id) {
+    const previous = dlna.get(session.deviceId);
+    if (previous) await dlna.stop(previous).catch((err) => log.debug('停止旧会话失败', err.message));
+  }
+
+  const started = Date.now();
+  try {
+    await dlna.play(device, { url: targetUrl, mime, title });
+  } catch (err) {
+    log.warn('发起投屏失败', device.name, err.message);
+    sendJson(res, 502, { ok: false, error: `投屏失败：${err.message}` });
+    return;
+  }
+
+  session = {
+    id: randomId(6),
+    deviceId: device.id,
+    deviceName: device.name,
+    deviceModel: device.model,
+    mode: useRemux ? 'remux' : 'direct',
+    seekable: !useRemux,
+    title,
+    originUrl: rawUrl,
+    targetUrl,
+    startedAt: new Date().toISOString(),
+  };
+  log.info(`投屏成功 -> ${device.name}`, `mode=${session.mode}`, `${Date.now() - started}ms`, rawUrl.slice(0, 100));
+  sendJson(res, 200, { ok: true, session });
+}
+
+async function sessionSnapshot() {
+  if (!session) return null;
+  const snapshot = {
+    ...session,
+    transport: 'UNKNOWN',
+    position: 0,
+    duration: 0,
+    volume: null,
+    online: true,
+    supportsVolume: false,
+  };
+  const device = dlna.get(session.deviceId);
+  if (!device) {
+    snapshot.online = false;
+    return snapshot;
+  }
+  snapshot.supportsVolume = Boolean(device.services?.renderingControl);
+  try {
+    const status = await dlna.status(device);
+    snapshot.transport = status.transport;
+    snapshot.position = status.position;
+    snapshot.duration = status.duration;
+    snapshot.volume = status.volume;
+  } catch (err) {
+    snapshot.online = false;
+    snapshot.error = err.message;
+  }
+  return snapshot;
+}
+
+async function handleControl(req, res) {
+  const body = await readJsonBody(req);
+  const action = String(body.action || '');
+  if (!session) {
+    sendJson(res, 409, { ok: false, error: '当前没有投屏会话' });
+    return;
+  }
+  const device = dlna.get(session.deviceId);
+  if (!device) {
+    sendJson(res, 404, { ok: false, error: '投屏设备已离线' });
+    return;
+  }
+
+  try {
+    switch (action) {
+      case 'play':
+        await dlna.resume(device);
+        break;
+      case 'pause':
+        await dlna.pause(device);
+        break;
+      case 'stop':
+        await dlna.stop(device);
+        session = null;
+        break;
+      case 'seek':
+        if (!session.seekable) {
+          sendJson(res, 400, { ok: false, error: '兼容模式下不支持拖动进度（转封装为单流）' });
+          return;
+        }
+        await dlna.seek(device, Number(body.value) || 0);
+        break;
+      case 'volume':
+        await dlna.setVolume(device, Number(body.value) || 0);
+        break;
+      default:
+        sendJson(res, 400, { ok: false, error: `未知操作: ${action}` });
+        return;
+    }
+  } catch (err) {
+    log.warn('控制失败', action, err.message);
+    sendJson(res, 502, { ok: false, error: err.message });
+    return;
+  }
+  sendJson(res, 200, { ok: true, session: await sessionSnapshot() });
+}
+
+async function serveStatic(req, res, name) {
+  const map = { 'cast.js': 'cast.js', 'cast.css': 'cast.css' };
+  const file = map[name];
+  if (!file) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  try {
+    const data = await readFile(fileURLToPath(new URL(file, WEB_DIR)));
+    res.writeHead(200, {
+      'content-type': file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+      'content-length': data.length,
+      'cache-control': 'no-cache',
+      'access-control-allow-origin': '*',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  } catch (err) {
+    log.error('静态资源读取失败', file, err.message);
+    res.writeHead(500);
+    res.end();
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const started = Date.now();
+  cors(res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    res.writeHead(400);
+    res.end();
+    return;
+  }
+  const base = publicBaseFor(req);
+  const segments = url.pathname.split('/').filter(Boolean);
+
+  try {
+    // 中转：/r/<token>/<hint>
+    if (segments[0] === 'r' && segments[1]) {
+      await relay.handle(req, res, segments[1], base);
+      return;
+    }
+    // 兼容模式：/ts/<token>/<hint>
+    if (segments[0] === 'ts' && segments[1]) {
+      const entry = relay.resolve(segments[1]);
+      if (!entry) {
+        res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('投屏链接已失效，请在网页上重新投屏。');
+        return;
+      }
+      remuxer.stream(req, res, { url: entry.url, headers: entry.headers });
+      return;
+    }
+
+    switch (url.pathname) {
+      case '/health':
+        await handleHealth(req, res, base);
+        return;
+      case '/api/devices':
+        await handleDevices(req, res, url);
+        return;
+      case '/api/cast':
+        if (req.method !== 'POST') break;
+        await handleCast(req, res, base);
+        return;
+      case '/api/session':
+        sendJson(res, 200, { ok: true, session: await sessionSnapshot() });
+        return;
+      case '/api/control':
+        if (req.method !== 'POST') break;
+        await handleControl(req, res);
+        return;
+      case '/api/stop':
+        if (req.method !== 'POST') break;
+        if (session) {
+          const device = dlna.get(session.deviceId);
+          if (device) {
+            await dlna.stop(device).catch((err) => log.debug('停止失败', err.message));
+          }
+          log.info('停止投屏', session.deviceName);
+          session = null;
+        }
+        sendJson(res, 200, { ok: true, session: null });
+        return;
+      case '/cast.js':
+        await serveStatic(req, res, 'cast.js');
+        return;
+      case '/cast.css':
+        await serveStatic(req, res, 'cast.css');
+        return;
+      case '/favicon.ico':
+        res.writeHead(204);
+        res.end();
+        return;
+      default:
+        break;
+    }
+
+    sendJson(res, 404, { ok: false, error: 'not found' });
+  } catch (err) {
+    log.error('请求处理失败', req.method, url.pathname, err?.stack || err?.message);
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'internal error' });
+    else res.destroy();
+  } finally {
+    if (config.debug) log.debug(req.method, url.pathname, res.statusCode, `${Date.now() - started}ms`);
+  }
+});
+
+server.on('clientError', (err, socket) => {
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+});
+
+async function main() {
+  await remuxer.probe();
+
+  await new Promise((resolve) => server.listen(config.port, '0.0.0.0', resolve));
+  const actualPort = server.address()?.port ?? config.port;
+  log.info(`投屏服务已启动 http://0.0.0.0:${actualPort}`);
+  if (config.publicBase) log.info(`对外地址锁定为 ${config.publicBase}`);
+
+  // 启动后先搜一轮，前端打开面板就能立刻看到设备
+  dlna
+    .discover({ refresh: true })
+    .catch((err) => log.warn('初始设备搜索失败', err.message));
+}
+
+function shutdown(signal) {
+  log.info(`收到 ${signal}，正在退出`);
+  remuxer.disposeAll();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+if (process.argv[1] && process.argv[1].endsWith('server.mjs')) {
+  main().catch((err) => {
+    log.error('启动失败', err?.stack || err?.message);
+    process.exit(1);
+  });
+}
+
+export { server, main };

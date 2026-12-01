@@ -1,0 +1,515 @@
+/* OmniBox Cast —— 投屏按钮与面板样式（全部挂在 Shadow DOM 里，不会污染 OmniBox 自身样式） */
+
+:host {
+  all: initial;
+}
+
+.obx-root {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #f5f5f7;
+  -webkit-font-smoothing: antialiased;
+}
+
+.obx-root * {
+  box-sizing: border-box;
+}
+
+/* ---------- 播放器上的投屏按钮 ---------- */
+.obx-fab {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(16, 18, 22, 0.72);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.72;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.18s ease, transform 0.18s ease, background 0.18s ease;
+}
+
+.obx-fab:hover {
+  opacity: 1;
+  background: rgba(24, 27, 33, 0.9);
+  transform: translateY(-1px);
+}
+
+.obx-fab.is-active {
+  opacity: 1;
+  border-color: rgba(96, 200, 255, 0.75);
+  background: rgba(12, 84, 120, 0.9);
+}
+
+.obx-fab svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.obx-fab[data-compact='1'] {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+.obx-fab[data-compact='1'] .obx-fab-text {
+  display: none;
+}
+
+/* ---------- 面板 ---------- */
+.obx-panel {
+  position: absolute;
+  top: 54px;
+  right: 12px;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  max-height: min(72vh, 560px);
+  display: none;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 20, 26, 0.96);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.obx-panel.is-open {
+  display: flex;
+  animation: obx-pop 0.16s ease-out;
+}
+
+@keyframes obx-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.obx-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.obx-title {
+  font-size: 14px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.obx-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.obx-iconbtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.obx-iconbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.obx-iconbtn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.obx-iconbtn.is-spinning svg {
+  animation: obx-spin 0.9s linear infinite;
+}
+
+@keyframes obx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.obx-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.obx-hint {
+  padding: 6px 2px 10px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12.5px;
+}
+
+.obx-hint strong {
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 600;
+}
+
+/* ---------- 设备列表 ---------- */
+.obx-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.obx-device {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #f5f5f7;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.obx-device:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.obx-device[disabled] {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.obx-device-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  background: rgba(96, 200, 255, 0.14);
+  color: #6cc8ff;
+}
+
+.obx-device-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.obx-device-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.obx-device-name {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.obx-device-sub {
+  display: block;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.obx-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+}
+
+/* ---------- 投屏中 ---------- */
+.obx-now {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(96, 200, 255, 0.18), rgba(96, 200, 255, 0.04));
+  border: 1px solid rgba(96, 200, 255, 0.28);
+}
+
+.obx-now-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.obx-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
+  flex: none;
+}
+
+.obx-dot.is-offline {
+  background: #f87171;
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18);
+}
+
+.obx-now-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.obx-state {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.obx-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.obx-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  outline: none;
+  cursor: pointer;
+}
+
+.obx-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #6cc8ff;
+  cursor: pointer;
+  border: none;
+}
+
+.obx-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: none;
+  border-radius: 50%;
+  background: #6cc8ff;
+  cursor: pointer;
+}
+
+.obx-range:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.obx-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.obx-ctrl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.obx-ctrl:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.obx-ctrl svg {
+  width: 16px;
+  height: 16px;
+}
+
+.obx-ctrl.is-danger:hover {
+  background: rgba(248, 113, 113, 0.24);
+  color: #fca5a5;
+}
+
+.obx-vol {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 118px;
+}
+
+.obx-vol .obx-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.obx-vol svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* ---------- 设置 ---------- */
+.obx-settings {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.obx-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+}
+
+.obx-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: #6cc8ff;
+  cursor: pointer;
+}
+
+.obx-note {
+  padding-left: 23px;
+  margin-top: -4px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.38);
+  line-height: 1.4;
+}
+
+.obx-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.obx-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #f5f5f7;
+  font-size: 12px;
+  outline: none;
+}
+
+.obx-input:focus {
+  border-color: rgba(96, 200, 255, 0.6);
+}
+
+.obx-link {
+  border: none;
+  background: none;
+  color: #6cc8ff;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ---------- 提示条 ---------- */
+.obx-toast {
+  position: absolute;
+  top: 54px;
+  right: 12px;
+  max-width: 300px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(30, 32, 38, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+  font-size: 12.5px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+}
+
+.obx-toast.is-show {
+  opacity: 1;
+  transform: none;
+}
+
+.obx-toast.is-error {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(60, 22, 24, 0.96);
+}
+
+.obx-empty {
+  padding: 18px 6px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
