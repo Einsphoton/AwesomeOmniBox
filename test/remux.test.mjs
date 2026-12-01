@@ -85,7 +85,8 @@ test('ffmpeg 把 HLS 转封装成 MPEG-TS', { skip: !hasFfmpeg && '环境里没�
   process.env.CAST_REMUX = '1';
   process.env.CAST_FFMPEG = FFMPEG;
   process.env.CAST_SEED_DEVICES = renderer.descriptionUrl;
-  process.env.CAST_DISCOVERY_TIMEOUT = '150';
+  process.env.CAST_SSDP = '0';
+process.env.CAST_DISCOVERY_TIMEOUT = '150';
   process.env.CAST_LOG_LEVEL = 'error';
 
   const { main, server } = await import('../src/server.mjs');

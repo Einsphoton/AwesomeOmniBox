@@ -13,7 +13,8 @@ test('DLNA 投屏全链路', async (t) => {
 
   process.env.CAST_PORT = '0';
   process.env.CAST_SEED_DEVICES = renderer.descriptionUrl;
-  process.env.CAST_DISCOVERY_TIMEOUT = '150';
+  process.env.CAST_SSDP = '0';
+process.env.CAST_DISCOVERY_TIMEOUT = '150';
   process.env.CAST_DISCOVERY_CACHE = '1';
   process.env.CAST_LOG_LEVEL = 'error';
 

@@ -3,6 +3,7 @@
  * 用来验证 cast.js 能挂上按钮、能搜到设备、能发起投屏。
  */
 import http from 'node:http';
+import { readFile } from 'node:fs/promises';
 
 const PAGE = (bridge, origin) => `<!doctype html>
 <html lang="zh-CN">
@@ -25,7 +26,7 @@ const PAGE = (bridge, origin) => `<!doctype html>
 <body>
   <div class="wrap">
     <div class="art-video-player" id="player">
-      <video id="v" playsinline></video>
+      <video id="v" playsinline muted autoplay src="/demo.mp4"></video>
       <div class="art-controls"></div>
     </div>
     <div class="hint">这是用于自动化测试的假播放页，真实环境里是 OmniBox 的 ArtPlayer。</div>
@@ -40,11 +41,23 @@ const PAGE = (bridge, origin) => `<!doctype html>
 </body>
 </html>`;
 
-export function createUiPage({ bridge, origin }) {
+export function createUiPage({ bridge, origin, demoPath = '' }) {
   const server = http.createServer((req, res) => {
     if (req.url === '/' || req.url.startsWith('/?')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(PAGE(bridge, origin));
+      return;
+    }
+    if (req.url === '/demo.mp4' && demoPath) {
+      readFile(demoPath)
+        .then((data) => {
+          res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': data.length, 'accept-ranges': 'bytes' });
+          res.end(data);
+        })
+        .catch(() => {
+          res.writeHead(404);
+          res.end();
+        });
       return;
     }
     if (req.url === '/favicon.ico') {

@@ -45,6 +45,9 @@ export const config = {
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
   referer: (process.env.CAST_REFERER || '').trim(),
 
+  /** 是否启用 SSDP 组播搜索（false 时只用 CAST_SEED_DEVICES） */
+  ssdpEnabled: bool(process.env.CAST_SSDP, true),
+
   /** 手动指定/兜底的设备描述地址 */
   seedDevices: (process.env.CAST_SEED_DEVICES || '')
     .split(',')

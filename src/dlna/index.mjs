@@ -73,10 +73,13 @@ export class DlnaProvider {
 
     this.discovering = (async () => {
       const started = Date.now();
-      const responses = await ssdpDiscover({
-        timeout: timeout || this.config.discoveryTimeout,
-        log: this.log,
-      });
+      const responses =
+        this.config.ssdpEnabled === false
+          ? []
+          : await ssdpDiscover({
+              timeout: timeout || this.config.discoveryTimeout,
+              log: this.log,
+            });
       this.log.debug(`SSDP 响应 ${responses.length} 条`);
 
       const locations = new Map();

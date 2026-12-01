@@ -113,6 +113,7 @@ environment:
 | --- | --- | --- |
 | `CAST_PORT` | `7024` | 投屏服务监听端口（**构建时注入前端 loader，改了要重新 build**） |
 | `CAST_PUBLIC_BASE` | 自动推导 | 电视能访问到的地址，如 `http://192.168.1.10:7024`。多网卡 / 反代场景手动指定 |
+| `CAST_SSDP` | `1` | 设为 `0` 关闭组播搜索，只用下面手工填的设备 |
 | `CAST_SEED_DEVICES` | — | 逗号分隔的设备描述地址，SSDP 搜不到时兜底 |
 | `CAST_USER_AGENT` | Chrome UA | 中转拉流时的 UA |
 | `CAST_REFERER` | 源站根域 | 中转拉流时的 Referer |

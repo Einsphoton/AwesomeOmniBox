@@ -7,6 +7,9 @@
  */
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { createFakeRenderer } from '../fixtures/fake-renderer.mjs';
 import { createFakeOrigin } from '../fixtures/fake-origin.mjs';
@@ -17,6 +20,7 @@ const outPath = (name) => fileURLToPath(new URL(name, OUT));
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 process.env.CAST_LOG_LEVEL = 'warn';
+process.env.CAST_SSDP = '0';
 process.env.CAST_DISCOVERY_TIMEOUT = '150';
 
 const renderer = await createFakeRenderer({ name: '客厅电视 4K' }).start();
@@ -29,7 +33,18 @@ const { server } = await import('../../src/server.mjs');
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const bridge = `http://127.0.0.1:${server.address().port}`;
 
-const page = await createUiPage({ bridge, origin }).start();
+// 生成一段真实可播的测试视频：让 UI 用例走 video.currentSrc 这条路径，截图也好看
+const demoPath = join(tmpdir(), 'obx-ui-demo.mp4');
+if (spawnSync('ffmpeg', ['-version']).status === 0) {
+  spawnSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc2=size=960x540:rate=25',
+    '-t', '10', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+    demoPath,
+  ]);
+}
+
+const page = await createUiPage({ bridge, origin, demoPath }).start();
 await mkdir(OUT, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
@@ -65,7 +80,8 @@ await tab.screenshot({ path: outPath('01-button.png') });
 await fab.click();
 await tab.waitForTimeout(1200);
 const deviceName = await tab.locator('.obx-device-name').first().textContent().catch(() => null);
-check(deviceName === '客厅电视 4K', `设备列表里看到了「${deviceName}」`);
+const deviceCount = await tab.locator('.obx-device').count();
+check(deviceName === '客厅电视 4K' && deviceCount === 1, `设备列表里只有假设备（${deviceCount} 台：${deviceName}）`);
 await tab.screenshot({ path: outPath('02-devices.png') });
 
 // 3. 点击设备 -> 投屏成功，进入遥控界面
@@ -75,6 +91,7 @@ const nowName = await tab.locator('.obx-now-name').textContent().catch(() => nul
 const castUri = renderer.state.currentUri;
 check(nowName === '客厅电视 4K', `进入投屏中界面（${nowName}）`);
 check(castUri.includes('/r/'), '电视收到的是中转地址');
+check(/\.mp4/.test(castUri), `投的是直链 mp4（${castUri.split('/').pop()}）`);
 check(renderer.state.transport === 'PLAYING', `电视已开始播放（${renderer.state.transport}）`);
 
 // 4. 播一会儿，进度条能更新
