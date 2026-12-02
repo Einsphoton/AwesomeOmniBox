@@ -22,19 +22,21 @@ ENV CAST_PORT=${CAST_PORT} \
 
 LABEL org.opencontainers.image.title="omnibox-cast" \
       org.opencontainers.image.description="OmniBox + 一键投屏（DLNA 电视 / 投影仪）" \
-      org.opencontainers.image.version="1.1.0" \
+      org.opencontainers.image.version="1.2.0" \
       org.opencontainers.image.licenses="MIT"
 
 COPY package.json /opt/cast/package.json
 COPY src/ /opt/cast/src/
 COPY web/ /opt/cast/web/
 COPY scripts/ /opt/cast/scripts/
+COPY spiders/ /opt/cast/spiders/
 
 # 注入前端 loader（幂等，重复构建不会叠加），并对全部脚本做一次语法自检
 RUN node /opt/cast/scripts/patch-static.mjs /app/static/index.html "${CAST_PORT}" \
  && grep -q "omnibox-cast-loader" /app/static/index.html \
  && for f in $(find /opt/cast/src /opt/cast/scripts -name '*.mjs'); do node --check "$f" || exit 1; done \
  && node --check /opt/cast/web/cast.js \
+ && (if command -v python3 >/dev/null 2>&1; then python3 -c "compile(open('/opt/cast/scripts/seed-spiders.py','rb').read(), 'seed-spiders.py', 'exec')"; else echo "[build] 无 python3，内置源注入不可用"; fi) \
  && echo "[build] 前端注入完成" \
  && (ffmpeg -version >/dev/null 2>&1 && echo "[build] ffmpeg 可用，兼容模式开启" || echo "[build] 镜像内无 ffmpeg，兼容模式不可用")
 

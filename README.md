@@ -11,6 +11,7 @@
 - 🧩 **兼容模式**：电视不认 HLS 时，用 ffmpeg 实时转封装成 MPEG-TS，老电视也能播。
 - 🚀 **跟随上游**：默认锁定最新发布 `v3.2.1-beta.1`（已实测可迁移 2.x 数据），`.env` 一行切回 2.x 稳定版。
 - 🐳 **一个镜像搞定**：基于官方镜像叠加，`docker compose up -d` 就能用，数据目录、端口习惯全部保留。
+- 🧩 **内置两个源**：电影人生（新站 + 人机校验）/ 电影天堂，启动自动注入并接管旧源。
 - 🪶 **零第三方依赖**：Node 标准库实现 SSDP、SOAP、m3u8 重写，镜像只多出几百 KB 源码。
 
 ---
@@ -48,6 +49,27 @@ OMNIBOX_IMAGE=lampon/omnibox:latest   # 想回稳定版就换成这一行
 
 改完执行 `docker compose up -d --build`。首次从 2.x 升到 3.x 时，上游会自动做数据库迁移，
 日志里能看到 `🔄 开始数据库迁移...` / `✅ 所有迁移执行完成`；建议升级前先备份 `./data`。
+
+---
+
+## 内置爬虫源（开箱即用）
+
+镜像内置两个源，首次启动自动写进数据目录，不用再去后台手工添加：
+
+| 源 | 说明 |
+| --- | --- |
+| **电影人生** | 适配 2026-12 新站（`dyrsok.vip` 镜像），内置 SHA1 人机校验与多线路解析；电影 / 电视剧 / 动漫 / 综艺 / 短剧 |
+| **电影天堂** | 采集站 API，电影 / 剧集 / 短剧，支持搜索、刮削、弹幕 |
+
+启动时的行为：
+
+- **新装**：自动创建 `cast_dyrsok` / `cast_dytt` 两个源，并设为首页导航；
+- **老装**：按名称接管已有的「电影人生 / 电影天堂」，保留原 ID、标签、优先级，只替换脚本文件；旧文件备份为 `index.js.bak-cast`；
+- **幂等**：每次启动都会执行，重复执行不会产生重复源；
+- **关闭**：`CAST_SEED_SPIDERS=0`；
+- 只处理 SQLite（OmniBox 默认）；MySQL / PostgreSQL 部署会跳过并在日志里提示。
+
+脚本源码在 [spiders/](spiders/)，注入逻辑在 [scripts/seed-spiders.py](scripts/seed-spiders.py)。
 
 ---
 
@@ -90,7 +112,15 @@ docker run -d \
 
 ### 搜不到设备？
 
-DLNA 靠 UDP 组播（`239.255.255.250:1900`）。Docker 默认的 bridge 网络偶尔会把组播挡住，Linux NAS 上建议直接用 host 网络：
+DLNA 靠 UDP 组播（`239.255.255.250:1900`）。**Docker bridge 网络经常把组播挡住**：宿主机能看到电视，容器里却一台都搜不到。本项目做了三层兜底：
+
+1. **SSDP 组播**（默认 5 秒）：正常网络直接发现；
+2. **局域网 TCP 扫描**：一个都没搜到时，按网页访问的局域网网段扫常见 UPnP 端口（含腾讯极光的 `39520`），再拉 `/description.xml`。首次搜索约多等 5～10 秒；
+3. **手动添加**：投屏面板底部填投影仪 IP（如 `192.168.31.148`）或完整描述地址，点「添加」即可。添加成功后会保存到 `./data/cast-devices.json`，**重启容器自动恢复**，不用每次重填。
+
+> 用 `localhost` 打开网页时，服务端看不到你的局域网网段。前端会用 WebRTC 自动探测本机局域网 IP；如果浏览器隐私设置拦住了，直接用局域网地址打开（如 `http://192.168.31.205:7023`），或在面板里手动填投影仪 IP。
+
+Linux NAS 上想彻底避开组播问题，仍然推荐 host 网络：
 
 ```yaml
 services:
@@ -111,6 +141,8 @@ services:
 environment:
   CAST_SEED_DEVICES: http://192.168.1.20:49152/description.xml
 ```
+
+> 如果投影仪只支持 AirPlay / Chromecast，没有 DLNA（多屏互动）开关，本项目搜不到；先确认投影仪设置里有「DLNA / 多屏互动 / 无线投屏」。
 
 ---
 
@@ -144,7 +176,14 @@ environment:
 | `CAST_FFMPEG` | `ffmpeg` | ffmpeg 路径 |
 | `CAST_TOKEN_TTL` | `43200` | 中转链接有效期（秒） |
 | `CAST_SECRET` | 随机 | 中转链接签名密钥，多实例/重启后想保持链接有效就固定它 |
-| `CAST_DISCOVERY_TIMEOUT` | `3200` | 设备搜索超时（毫秒） |
+| `CAST_DISCOVERY_TIMEOUT` | `5000` | SSDP 搜索超时（毫秒） |
+| `CAST_LAN_SCAN` | `1` | 组播搜不到时，按局域网网段做 TCP 扫描兜底 |
+| `CAST_LAN_SCAN_PORTS` | `39520,49152,49153,49154,9197,8080` | 扫描端口；腾讯极光用 `39520` |
+| `CAST_LAN_SCAN_TIMEOUT` | `500` | 单端口连接超时（毫秒） |
+| `CAST_DEVICE_FILE` | `/app/data/cast-devices.json` | 手动添加设备的持久化文件 |
+| `CAST_SSDP_INTERFACE` | — | 多网卡时指定组播出口，如 `192.168.1.10` |
+| `CAST_SSDP_ALL` | `0` | 额外发 `ssdp:all`，能多发现一些设备 |
+| `CAST_SEED_SPIDERS` | `1` | 启动时注入内置爬虫源 |
 | `CAST_LOG_LEVEL` | `info` | `debug` 能看到每次中转的细节 |
 
 ---
@@ -205,9 +244,11 @@ GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `
 │   ├── boot.mjs             # 容器入口：同时拉起上游和投屏服务
 │   ├── server.mjs           # HTTP API：设备 / 投屏 / 控制 / 中转
 │   ├── relay.mjs            # m3u8 重写 + 分片代理 + 签名 token
+│   ├── manual-devices.mjs   # 手动添加设备的持久化
 │   ├── remux.mjs            # ffmpeg HLS -> MPEG-TS
 │   ├── dlna/
 │   │   ├── ssdp.mjs         # 设备发现
+│   │   ├── scan.mjs         # 组播被挡时的局域网 TCP 扫描兜底
 │   │   ├── description.mjs  # 设备描述解析
 │   │   ├── control.mjs      # SOAP 调用
 │   │   └── index.mjs        # 播放控制
@@ -215,10 +256,17 @@ GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `
 ├── web/
 │   ├── cast.js              # 注入网页的投屏层
 │   └── cast.css
-├── scripts/patch-static.mjs # 构建时改 index.html
+├── scripts/
+│   ├── patch-static.mjs     # 构建时改 index.html
+│   └── seed-spiders.py      # 启动时注入/修复内置爬虫源
+├── spiders/
+│   ├── dyrsok/index.js      # 电影人生（新站 + 人机校验）
+│   └── dytt/index.js        # 电影天堂
 └── test/
     ├── unit.test.mjs
     ├── patch.test.mjs       # 注入脚本：幂等 / 锚点 / 端口
+    ├── seed-spiders.test.mjs# 内置源注入：接管 / 新建 / 幂等
+    ├── spiders.test.mjs     # 内置脚本语法 / 扫描网段判定
     ├── integration.test.mjs # 假电视 + 假源站，跑通全链路
     └── ui/capture.mjs       # 真 Chrome 截图冒烟
 ```
@@ -270,6 +318,8 @@ CAST_PORT=7024 CAST_LOG_LEVEL=debug node src/server.mjs
 ## 已知限制
 
 - 只支持 DLNA。Chromecast / AirPlay 在路线图上：Chromecast 需要 CastV2 与 mDNS，AirPlay 依赖浏览器原生能力。
+- Docker Desktop（macOS/Windows）的 bridge 网络既不转发 SSDP 组播也不转发广播，自动发现依赖 TCP 扫描兜底；扫描不可靠时用面板「手动添加」，设备会持久化。Linux NAS 用 host 网络最稳。
+- 已在腾讯极光投影仪（QQLiveTV / DLNA）上实测：自动发现 → 投屏 → 进度同步 → 停止，全链路正常。
 - 兼容模式下不能拖进度（连续流转封装）。
 - 转封装不转码：源站是 HEVC 而电视只支持 H.264 时仍然播不了。
 - 一个容器同一时间只保留一路投屏会话（多人同时用需要各自开容器）。

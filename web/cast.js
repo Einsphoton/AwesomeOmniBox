@@ -87,6 +87,70 @@
     }
   }
 
+  function isPrivateIp(ip) {
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(String(ip || ''));
+  }
+
+  function lanBaseFromIp(ip) {
+    try {
+      var u = new URL(bridgeBase());
+      return u.protocol + '//' + ip + ':' + (u.port || DEFAULT_PORT);
+    } catch (e) {
+      return 'http://' + ip + ':' + DEFAULT_PORT;
+    }
+  }
+
+  /**
+   * 用 localhost 打开网页时，服务端只能看到 127.0.0.1，不知道局域网网段。
+   * 用 WebRTC host candidate 探测本机局域网 IP，带给 /api/devices 做 TCP 扫描兜底。
+   */
+  function detectLanIp(callback) {
+    var finished = false;
+    function finish(ip) {
+      if (finished) return;
+      finished = true;
+      callback(ip || '');
+    }
+    try {
+      var Ctor = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+      if (!Ctor) return finish('');
+      var pc = new Ctor({ iceServers: [] });
+      pc.createDataChannel('obx-lan');
+      pc.onicecandidate = function (event) {
+        if (!event || !event.candidate) return;
+        var match = String(event.candidate.candidate || '').match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+        if (match && isPrivateIp(match[1]) && match[1] !== '127.0.0.1') {
+          try { pc.close(); } catch (e) {}
+          finish(match[1]);
+        }
+      };
+      var offer = pc.createOffer();
+      if (offer && offer.then) {
+        offer.then(function (desc) { return pc.setLocalDescription(desc); }).catch(function () {});
+      }
+      setTimeout(function () {
+        try { pc.close(); } catch (e) {}
+        finish('');
+      }, 1800);
+    } catch (e) {
+      finish('');
+    }
+  }
+
+  function setupLanBase() {
+    var host = '';
+    try {
+      host = new URL(bridgeBase()).hostname;
+    } catch (e) {}
+    if (isPrivateIp(host)) {
+      state.lanBase = lanBaseFromIp(host);
+      return;
+    }
+    detectLanIp(function (ip) {
+      if (ip) state.lanBase = lanBaseFromIp(ip);
+    });
+  }
+
   // ---------------------------------------------------------------- 播放地址嗅探
 
   var mediaProbe = {
@@ -100,6 +164,53 @@
       return new URL(String(url), location.href).href;
     } catch (e) {
       return '';
+    }
+  }
+
+  function decodeBase64Text(value) {
+    try {
+      var text = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+      while (text.length % 4) text += '=';
+      var binary = atob(text);
+      if (typeof TextDecoder === 'undefined') return decodeURIComponent(escape(binary));
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /**
+   * OmniBox 播放器经常会走 /api/spider-source/proxy-play?url=<真实地址>&headers=<base64>。
+   * 投屏时把真实地址和请求头取出来，避免电视去访问需要登录态的 OmniBox 代理。
+   */
+  function unwrapProxy(raw) {
+    try {
+      var u = new URL(String(raw), location.href);
+      if (u.pathname !== '/api/spider-source/proxy-play') return null;
+      var real = u.searchParams.get('url');
+      if (!real) return null;
+      var headers = {};
+      var encoded = u.searchParams.get('headers');
+      if (encoded) {
+        try {
+          var parsed = JSON.parse(decodeBase64Text(encoded) || '{}');
+          Object.keys(parsed || {}).forEach(function (key) {
+            var k = String(key).toLowerCase();
+            if (k === 'referer' || k === 'origin' || k === 'user-agent' || k === 'cookie') {
+              var v = String(parsed[key] || '').slice(0, 1024);
+              if (v) headers[k] = v;
+            }
+          });
+        } catch (e) {
+          /* headers 解析失败就只取 url */
+        }
+      }
+      var abs = normalizeUrl(real);
+      return abs ? { url: abs, headers: headers } : null;
+    } catch (e) {
+      return null;
     }
   }
 
@@ -133,6 +244,11 @@
   }
 
   function recordMedia(url, headers) {
+    var unwrapped = unwrapProxy(url);
+    if (unwrapped) {
+      url = unwrapped.url;
+      headers = unwrapped.headers;
+    }
     var abs = normalizeUrl(url);
     if (!abs) return;
     if (isPlaylistUrl(abs)) {
@@ -200,6 +316,8 @@
       var entries = performance.getEntriesByType('resource');
       for (var i = entries.length - 1; i >= 0; i -= 1) {
         var name = entries[i].name || '';
+        var unwrapped = unwrapProxy(name);
+        if (unwrapped) name = unwrapped.url;
         if (isPlaylistUrl(name) && !/blob:/i.test(name)) return name;
       }
     } catch (e) {}
@@ -211,6 +329,15 @@
     var video = pickVideo();
     if (video) {
       var src = video.currentSrc || video.src || '';
+      var unwrapped = unwrapProxy(src);
+      if (unwrapped) {
+        return {
+          url: unwrapped.url,
+          headers: unwrapped.headers,
+          kind: isPlaylistUrl(unwrapped.url) ? 'hls' : 'file',
+          reason: 'element-proxy',
+        };
+      }
       if (/^https?:\/\//i.test(src)) {
         return { url: src, headers: {}, kind: isPlaylistUrl(src) ? 'hls' : 'file', reason: 'element' };
       }
@@ -284,6 +411,9 @@
     devicesList: null,
     hintEl: null,
     emptyEl: null,
+    manualBox: null,
+    manualInput: null,
+    manualBtn: null,
     viewList: null,
     viewNow: null,
     nowName: null,
@@ -303,6 +433,7 @@
 
   var state = {
     open: false,
+    lanBase: '',
     devices: [],
     session: null,
     health: null,
@@ -404,6 +535,22 @@
     ui.viewList.appendChild(ui.hintEl);
     ui.viewList.appendChild(ui.devicesList);
     ui.viewList.appendChild(ui.emptyEl);
+
+    // 搜不到时的手动兜底：填投影仪 IP / IP:端口 / 描述地址
+    ui.manualBox = el('div', 'obx-manual');
+    var manualLabel = el('div', 'obx-manual-label', '搜不到？手动填投影仪 IP 或描述地址');
+    var manualRow = el('div', 'obx-manual-row');
+    ui.manualInput = el('input', 'obx-input');
+    ui.manualInput.type = 'text';
+    ui.manualInput.autocomplete = 'off';
+    ui.manualInput.placeholder = '如 192.168.31.148';
+    ui.manualBtn = el('button', 'obx-manual-btn', '添加');
+    ui.manualBtn.type = 'button';
+    manualRow.appendChild(ui.manualInput);
+    manualRow.appendChild(ui.manualBtn);
+    ui.manualBox.appendChild(manualLabel);
+    ui.manualBox.appendChild(manualRow);
+    ui.viewList.appendChild(ui.manualBox);
 
     // ---- 投屏中视图
     ui.viewNow = el('div', 'obx-view-now');
@@ -522,6 +669,47 @@
       refreshDevices(true);
     });
 
+    function addManualDevice() {
+      var address = ui.manualInput.value.trim();
+      if (!address) {
+        ui.manualInput.focus();
+        return;
+      }
+      ui.manualBtn.disabled = true;
+      ui.manualBtn.textContent = '添加中';
+      api('/api/devices/add', { method: 'POST', body: { address: address }, timeout: 30000 })
+        .then(function (data) {
+          var added = data.devices || [];
+          if (!added.length) throw new Error('没有找到可投屏的 DLNA 设备');
+          added.forEach(function (device) {
+            var exists = state.devices.some(function (item) {
+              return item.id === device.id;
+            });
+            if (!exists) state.devices.push(device);
+          });
+          renderDevices();
+          ui.hintEl.textContent = '点击设备即可开始投屏（共 ' + state.devices.length + ' 台）';
+          ui.emptyEl.style.display = 'none';
+          ui.manualInput.value = '';
+          toast('已添加「' + (added[0].name || '设备') + '」');
+        })
+        .catch(function (err) {
+          toast(err.message, true);
+        })
+        .finally(function () {
+          ui.manualBtn.disabled = false;
+          ui.manualBtn.textContent = '添加';
+        });
+    }
+
+    ui.manualBtn.addEventListener('click', addManualDevice);
+    ui.manualInput.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        addManualDevice();
+      }
+    });
+
     ui.btnPlay.addEventListener('click', function () {
       var transport = state.session && state.session.transport;
       control(transport === 'PLAYING' ? 'pause' : 'play');
@@ -559,6 +747,8 @@
     ui.bridgeInput.addEventListener('change', function () {
       settings.bridge = ui.bridgeInput.value.trim();
       saveSettings();
+      state.lanBase = '';
+      setupLanBase();
       if (state.open) refreshDevices(true);
     });
 
@@ -600,7 +790,7 @@
       '.obx-progress{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:11.5px;opacity:.7}' +
       '.obx-range{flex:1}.obx-controls{display:flex;gap:6px;align-items:center}.obx-ctrl{width:34px;height:34px;' +
       'border:0;border-radius:9px;background:rgba(255,255,255,.1);color:#fff;cursor:pointer}' +
-      '.obx-toast{position:absolute;top:54px;right:12px;max-width:300px;padding:9px 12px;border-radius:10px;' +
+      '.obx-manual{margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)}' + '.obx-manual-label{margin-bottom:6px;font-size:11px;opacity:.55}' + '.obx-manual-row{display:flex;gap:6px}.obx-manual-btn{height:28px;padding:0 10px;border:0;border-radius:7px;background:rgba(96,200,255,.2);color:#8fd8ff;font-size:12px;cursor:pointer}' + '.obx-toast{position:absolute;top:54px;right:12px;max-width:300px;padding:9px 12px;border-radius:10px;' +
       'background:rgba(30,32,38,.96);font-size:12.5px;opacity:0;transition:opacity .2s}.obx-toast.is-show{opacity:1}'
     );
   }
@@ -767,7 +957,9 @@
     ui.refreshBtn.classList.add('is-spinning');
     ui.refreshBtn.disabled = true;
     ui.hintEl.textContent = '正在搜索局域网内的电视和投影仪…';
-    api('/api/devices' + (force ? '?refresh=1' : ''), { timeout: 12000 })
+    var query = force ? '?refresh=1' : '';
+    if (state.lanBase) query += (query ? '&' : '?') + 'lanBase=' + encodeURIComponent(state.lanBase);
+    api('/api/devices' + query, { timeout: 28000 })
       .then(function (data) {
         state.devices = data.devices || [];
         renderDevices();
@@ -969,6 +1161,7 @@
   }
 
   function init() {
+    setupLanBase();
     installProbes();
     document.addEventListener(
       'play',

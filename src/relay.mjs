@@ -28,7 +28,6 @@ const SKIP_RESPONSE_HEADERS = new Set([
   'connection',
   'keep-alive',
   'transfer-encoding',
-  'content-length',
   'content-encoding',
   'set-cookie',
   'access-control-allow-origin',
@@ -103,6 +102,8 @@ export class Relay {
     const headers = {
       'user-agent': this.userAgent,
       accept: '*/*',
+      // 不让源站压缩，保证透传 content-length 时长度一致（电视对分块 MP4 不友好）
+      'accept-encoding': 'identity',
       'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
       ...extra,
     };
@@ -257,6 +258,8 @@ export class Relay {
       if (SKIP_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
       headers[key] = value;
     }
+    // 源站如果仍然压缩，content-length 是压缩后的长度，不能透传
+    if (upstream.headers.get('content-encoding')) delete headers['content-length'];
     headers['access-control-allow-origin'] = '*';
     headers['cache-control'] = headers['cache-control'] || 'public, max-age=60';
     return headers;

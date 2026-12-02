@@ -13,6 +13,7 @@
 import { log as rootLog } from '../log.mjs';
 import { escapeXml } from '../util.mjs';
 import { ssdpDiscover } from './ssdp.mjs';
+import { scanLan } from './scan.mjs';
 import { fetchDevicesFromDescription } from './description.mjs';
 import { invoke, extractTag, parseTimeToSeconds, secondsToTime } from './control.mjs';
 
@@ -64,7 +65,7 @@ export class DlnaProvider {
    * 搜索局域网内的 DLNA 渲染设备。
    * @param {{refresh?: boolean, timeout?: number}} opts
    */
-  async discover({ refresh = false, timeout } = {}) {
+  async discover({ refresh = false, timeout, lanBase = '' } = {}) {
     const ttl = this.config.discoveryCache;
     if (!refresh && Date.now() - this.lastDiscoverAt < ttl && this.devices.size) {
       return [...this.devices.values()];
@@ -78,6 +79,8 @@ export class DlnaProvider {
           ? []
           : await ssdpDiscover({
               timeout: timeout || this.config.discoveryTimeout,
+              iface: this.config.ssdpInterface,
+              all: this.config.ssdpAll,
               log: this.log,
             });
       this.log.debug(`SSDP 响应 ${responses.length} 条`);
@@ -107,6 +110,25 @@ export class DlnaProvider {
         if (!next.has(id) && Date.now() - this.lastDiscoverAt < 60_000) next.set(id, dev);
       }
 
+      // Docker bridge 挡住组播时，按网页访问的局域网网段做 TCP 扫描兜底。
+      // 已经配置了手动设备就不再扫，避免投影仪离线时反复扫全网。
+      const scanBase = lanBase || this.config.publicBase;
+      const hasManualDevices = this.config.seedDevices.length > 0;
+      if (!next.size && this.config.lanScanEnabled && scanBase && !hasManualDevices) {
+        try {
+          const scanned = await scanLan({
+            base: scanBase,
+            ports: this.config.lanScanPorts,
+            timeout: this.config.lanScanTimeout,
+            concurrency: this.config.lanScanConcurrency,
+            log: this.log,
+          });
+          for (const dev of scanned) next.set(dev.id, dev);
+        } catch (err) {
+          this.log.warn('局域网扫描失败', err?.message);
+        }
+      }
+
       this.devices = next;
       this.lastDiscoverAt = Date.now();
       this.discovering = null;
@@ -119,6 +141,19 @@ export class DlnaProvider {
     } finally {
       this.discovering = null;
     }
+  }
+
+  /** 手动添加：直接拉一个设备描述地址，成功后并入设备列表 */
+  async addByDescription(location) {
+    const list = await fetchDevicesFromDescription(location, { timeout: 6000, log: this.log });
+    const added = [];
+    for (const dev of list) {
+      if (!dev.services?.avTransport) continue;
+      this.devices.set(dev.id, dev);
+      added.push(dev);
+    }
+    if (added.length) this.lastDiscoverAt = Date.now();
+    return added;
   }
 
   get(id) {

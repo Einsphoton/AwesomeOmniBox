@@ -23,6 +23,12 @@ services:
       # CAST_PUBLIC_BASE: http://192.168.1.10:7024
       # SSDP 搜不到设备时，可以手工填电视的设备描述地址：
       # CAST_SEED_DEVICES: http://192.168.1.20:49152/description.xml
+      #
+      # Docker bridge 经常挡住 SSDP 组播：默认会按网页访问的网段做 TCP 扫描兜底。
+      # 关掉：CAST_LAN_SCAN: "0"；自定义要扫的端口（腾讯极光/常见 UPnP）：
+      # CAST_LAN_SCAN_PORTS: "39520,49152,49153,49154,9197,8080"
+      # 多网卡 NAS 指定组播出口：
+      # CAST_SSDP_INTERFACE: 192.168.1.10
       # CAST_LOG_LEVEL: debug
     volumes:
       - ./data:/app/data

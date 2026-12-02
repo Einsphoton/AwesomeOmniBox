@@ -13,6 +13,8 @@ import { log as rootLog } from './log.mjs';
 import { randomId, readJsonBody, sendJson, pathHint } from './util.mjs';
 import { Relay } from './relay.mjs';
 import { DlnaProvider } from './dlna/index.mjs';
+import { lanPrefixFromBase } from './dlna/scan.mjs';
+import { loadManualDevices, saveManualDevice } from './manual-devices.mjs';
 import { Remuxer } from './remux.mjs';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
@@ -121,6 +123,7 @@ async function handleHealth(req, res, base) {
     capabilities: {
       dlna: true,
       remux: remuxer.available,
+      lanScan: config.lanScanEnabled,
     },
     defaults: {
       userAgent: config.userAgent,
@@ -129,10 +132,70 @@ async function handleHealth(req, res, base) {
   });
 }
 
-async function handleDevices(req, res, url) {
+async function handleDevices(req, res, url, base) {
   const refresh = url.searchParams.get('refresh') === '1';
-  const devices = await dlna.discover({ refresh });
-  sendJson(res, 200, { ok: true, devices: dlna.publicList(), count: devices.length });
+  // 用 localhost 打开网页时，前端会通过 WebRTC 探测本机局域网 IP 并带过来
+  const requestedLanBase = url.searchParams.get('lanBase') || '';
+  const lanBase = requestedLanBase && lanPrefixFromBase(requestedLanBase) ? requestedLanBase : base;
+  const devices = await dlna.discover({ refresh, lanBase });
+  sendJson(res, 200, { ok: true, devices: dlna.publicList(), count: devices.length, lanBase });
+}
+
+function descriptionCandidates(address) {
+  const text = String(address || '').trim();
+  if (!text) return [];
+  if (/^https?:\/\//i.test(text)) return [text];
+
+  const paths = ['/description.xml', '/rootDesc.xml'];
+  const withPort = text.match(/^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/);
+  if (withPort) return paths.map((path) => `http://${withPort[1]}:${withPort[2]}${path}`);
+
+  const ipOnly = text.match(/^(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (ipOnly) {
+    const ports = config.lanScanPorts.slice(0, 6);
+    return ports.flatMap((port) => paths.map((path) => `http://${ipOnly[1]}:${port}${path}`));
+  }
+
+  return [];
+}
+
+async function handleAddDevice(req, res) {
+  const body = await readJsonBody(req);
+  const address = String(body.address || '').trim();
+  const candidates = descriptionCandidates(address);
+  if (!candidates.length) {
+    sendJson(res, 400, {
+      ok: false,
+      error: '请输入投影仪 IP / IP:端口 / 描述地址，例如 192.168.1.20 或 http://192.168.1.20:49152/description.xml',
+    });
+    return;
+  }
+
+  const added = [];
+  let foundUrl = '';
+  for (const url of candidates) {
+    try {
+      const list = await dlna.addByDescription(url);
+      if (list.length) {
+        added.push(...list);
+        foundUrl = url;
+        break;
+      }
+    } catch (err) {
+      log.debug('手动添加设备失败', url, err.message);
+    }
+  }
+
+  if (!added.length) {
+    sendJson(res, 404, { ok: false, error: '没有找到可投屏的 DLNA 设备，请确认 IP、端口和电视/投影仪的 DLNA 开关' });
+    return;
+  }
+  if (foundUrl) {
+    if (!config.seedDevices.includes(foundUrl)) config.seedDevices.push(foundUrl);
+    const list = await saveManualDevice(config.deviceFile, foundUrl);
+    log.info(`手动添加设备 ${added.map((d) => d.name).join(' / ')}，已持久化 ${list.length} 台`);
+  }
+  sendJson(res, 200, { ok: true, devices: added.map(devicePublic) });
 }
 
 async function handleCast(req, res, base) {
@@ -354,7 +417,11 @@ const server = http.createServer(async (req, res) => {
         await handleHealth(req, res, base);
         return;
       case '/api/devices':
-        await handleDevices(req, res, url);
+        await handleDevices(req, res, url, base);
+        return;
+      case '/api/devices/add':
+        if (req.method !== 'POST') break;
+        await handleAddDevice(req, res);
         return;
       case '/api/cast':
         if (req.method !== 'POST') break;
@@ -408,6 +475,16 @@ server.on('clientError', (err, socket) => {
 });
 
 async function main({ port = config.port, host = '0.0.0.0' } = {}) {
+  try {
+    const manual = await loadManualDevices(config.deviceFile);
+    if (manual.length) {
+      config.seedDevices = [...new Set([...config.seedDevices, ...manual])];
+      log.info(`已加载 ${manual.length} 台手动添加的设备`);
+    }
+  } catch (err) {
+    log.warn('加载手动设备失败', err?.message);
+  }
+
   await remuxer.probe();
 
   await new Promise((resolve) => server.listen(port, host, resolve));

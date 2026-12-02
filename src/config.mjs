@@ -25,7 +25,7 @@ const int = (v, dflt) => {
 };
 
 export const config = {
-  version: '1.1.0',
+  version: '1.2.0',
 
   /** 投屏服务端口 */
   port: int(process.env.CAST_PORT, 7024),
@@ -47,6 +47,10 @@ export const config = {
 
   /** 是否启用 SSDP 组播搜索（false 时只用 CAST_SEED_DEVICES） */
   ssdpEnabled: bool(process.env.CAST_SSDP, true),
+  /** 多网卡时指定组播出口地址，例如 192.168.1.10 */
+  ssdpInterface: (process.env.CAST_SSDP_INTERFACE || '').trim(),
+  /** 额外发送 ssdp:all（能发现更多设备，但也会收到路由器等噪音） */
+  ssdpAll: bool(process.env.CAST_SSDP_ALL, false),
 
   /** 手动指定/兜底的设备描述地址 */
   seedDevices: (process.env.CAST_SEED_DEVICES || '')
@@ -54,10 +58,28 @@ export const config = {
     .map((s) => s.trim())
     .filter(Boolean),
 
+  /** 手动添加的设备持久化文件（重启后自动恢复） */
+  deviceFile: process.env.CAST_DEVICE_FILE || '/app/data/cast-devices.json',
+
   /** 设备发现超时（毫秒） */
-  discoveryTimeout: int(process.env.CAST_DISCOVERY_TIMEOUT, 3200),
+  discoveryTimeout: int(process.env.CAST_DISCOVERY_TIMEOUT, 5000),
   /** 设备列表缓存时间（毫秒） */
   discoveryCache: int(process.env.CAST_DISCOVERY_CACHE, 5000),
+
+  /**
+   * Docker bridge 会挡掉 SSDP 组播，这时按网页访问的局域网网段做 TCP 端口扫描兜底，
+   * 找到开放端口的 IP 后拉 /description.xml。默认端口覆盖腾讯极光/常见 DLNA。
+   */
+  lanScanEnabled: bool(process.env.CAST_LAN_SCAN, true),
+  lanScanPorts: (() => {
+    const ports = (process.env.CAST_LAN_SCAN_PORTS || '39520,49152,49153,49154,9197,8080')
+      .split(',')
+      .map((s) => Number.parseInt(s.trim(), 10))
+      .filter((n) => Number.isFinite(n) && n > 0 && n < 65536);
+    return ports.length ? ports : [39520, 49152, 49153, 49154, 9197, 8080];
+  })(),
+  lanScanTimeout: int(process.env.CAST_LAN_SCAN_TIMEOUT, 500),
+  lanScanConcurrency: int(process.env.CAST_LAN_SCAN_CONCURRENCY, 48),
 
   /** ffmpeg */
   remuxEnabled: bool(process.env.CAST_REMUX, true),

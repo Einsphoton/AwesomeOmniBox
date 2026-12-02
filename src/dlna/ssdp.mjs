@@ -47,7 +47,14 @@ function buildSearch(st, mx) {
  * 发送 M-SEARCH 并收集响应。
  * @returns {Promise<Array<{location:string, st:string, usn:string, server:string, ip:string}>>}
  */
-export function ssdpDiscover({ targets = DEFAULT_TARGETS, timeout = 3200, log = rootLog } = {}) {
+export function ssdpDiscover({
+  targets = DEFAULT_TARGETS,
+  timeout = 5000,
+  iface = '',
+  all = false,
+  log = rootLog,
+} = {}) {
+  const searchTargets = all ? [...new Set([...targets, 'ssdp:all'])] : targets;
   return new Promise((resolve) => {
     const found = new Map();
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -88,10 +95,13 @@ export function ssdpDiscover({ targets = DEFAULT_TARGETS, timeout = 3200, log = 
       try {
         socket.setMulticastTTL(2);
         socket.setMulticastLoopback(true);
-      } catch {}
+        if (iface) socket.setMulticastInterface(iface);
+      } catch (err) {
+        log.warn('设置组播网卡失败', iface, err?.message);
+      }
       let round = 0;
       const sendAll = () => {
-        for (const st of targets) {
+        for (const st of searchTargets) {
           try {
             socket.send(buildSearch(st, 2), SSDP_PORT, SSDP_ADDR);
           } catch (err) {

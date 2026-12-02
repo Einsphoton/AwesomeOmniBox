@@ -10,8 +10,28 @@ import process from 'node:process';
 
 const UPSTREAM_BIN = process.env.OMNIBOX_BIN || './main';
 const UPSTREAM_CWD = process.env.OMNIBOX_CWD || '/app';
+const SEED_SCRIPT = process.env.CAST_SEED_SCRIPT || '/opt/cast/scripts/seed-spiders.py';
 
 const log = (...args) => console.log('[boot]', ...args);
+
+/**
+ * 内置爬虫源注入：等上游把 SQLite 表建好后，写入/修复「电影人生」「电影天堂」。
+ * 放后台跑，不阻塞看片；失败也只是少两个内置源，不影响上游。
+ */
+function seedBuiltinSpiders() {
+  const disabled = /^(0|false|no|off)$/i.test(String(process.env.CAST_SEED_SPIDERS || '1').trim());
+  if (disabled) {
+    log('内置爬虫注入已禁用（CAST_SEED_SPIDERS=0）');
+    return;
+  }
+  try {
+    const child = spawn('python3', [SEED_SCRIPT], { stdio: 'inherit', env: process.env });
+    child.on('error', (err) => log('内置爬虫注入启动失败', err?.message));
+    child.on('exit', (code) => log(`内置爬虫注入${code === 0 ? '完成' : `退出码 ${code}`}`));
+  } catch (err) {
+    log('内置爬虫注入异常', err?.message);
+  }
+}
 
 log(`启动上游：${UPSTREAM_BIN}（cwd=${UPSTREAM_CWD}）`);
 
@@ -35,6 +55,9 @@ upstream.on('exit', (code, signal) => {
   log(`上游退出 code=${code} signal=${signal}，容器随之退出`);
   process.exit(code === 0 ? 0 : 1);
 });
+
+// 上游开始建库/迁移后再注入，避免首次安装时表还不存在
+seedBuiltinSpiders();
 
 let shuttingDown = false;
 const shutdown = (signal) => {
