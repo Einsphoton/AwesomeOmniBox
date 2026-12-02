@@ -7,7 +7,7 @@ services:
         # 想用 2.x 最后的稳定版：在 .env 里写 OMNIBOX_IMAGE=lampon/omnibox:latest
         # 追求体积：OMNIBOX_IMAGE=lampon/omnibox:lite（无 ffmpeg，只能投 MP4 直链）
         BASE_IMAGE: ${OMNIBOX_IMAGE:-lampon/omnibox:v3.2.1-beta.1}
-    image: omnibox-cast:latest
+    image: ghcr.io/einsphoton/awesomeomnibox:latest
     container_name: omnibox-cast
     restart: unless-stopped
     init: true

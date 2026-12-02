@@ -102,7 +102,14 @@ docker run -d \
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
-> 用 GHCR 时把上面的 `docker run` 换成镜像即可；`docker compose` 用户把 `image:` 改成 `ghcr.io/einsphoton/awesomeomnibox:latest`，并删掉 `build:` 段。
+> `docker compose` 用户更简单：仓库里的 [docker-compose.yml](docker-compose.yml) 已经默认使用 `ghcr.io/einsphoton/awesomeomnibox:latest`，直接执行：
+>
+> ```bash
+> docker compose pull
+> docker compose up -d
+> ```
+>
+> 想自己构建再把 `--build` 加上即可。
 
 ---
 
@@ -114,6 +121,12 @@ docker run -d \
 git clone https://github.com/Einsphoton/AwesomeOmniBox.git
 cd omnibox-cast
 cp .env.example .env        # 可选：在这里选基镜像版本
+
+# 用 Actions 构建好的现成镜像（推荐）
+docker compose pull
+docker compose up -d
+
+# 或者本地构建
 docker compose up -d --build
 ```
 
