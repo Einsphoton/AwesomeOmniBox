@@ -73,12 +73,43 @@ OMNIBOX_IMAGE=lampon/omnibox:latest   # 想回稳定版就换成这一行
 
 ---
 
+## 直接拉取镜像（推荐）
+
+每次 push 到 `main` 都会自动构建并推送多架构镜像（amd64 + arm64），不需要本地构建：
+
+```bash
+docker pull ghcr.io/einsphoton/awesomeomnibox:latest
+
+docker run -d \
+  --name omnibox-cast \
+  --init \
+  --restart unless-stopped \
+  -p 7023:7023 -p 7024:7024 \
+  -v $(pwd)/data:/app/data \
+  ghcr.io/einsphoton/awesomeomnibox:latest
+```
+
+可用标签：
+
+| 标签 | 说明 |
+| --- | --- |
+| `latest` | `main` 最新构建 |
+| `main` | `main` 分支最新构建 |
+| `sha-xxxxxxx` | 每个提交的不可变镜像 |
+| `v1.2.0` 等 | 打 `v*` tag 时的版本镜像 |
+
+> **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
+>
+> 用 GHCR 时把上面的 `docker run` 换成镜像即可；`docker compose` 用户把 `image:` 改成 `ghcr.io/einsphoton/awesomeomnibox:latest`，并删掉 `build:` 段。
+
+---
+
 ## 快速开始
 
 ### 方式一：docker compose（推荐）
 
 ```bash
-git clone https://github.com/<你的用户名>/omnibox-cast.git
+git clone https://github.com/Einsphoton/AwesomeOmniBox.git
 cd omnibox-cast
 cp .env.example .env        # 可选：在这里选基镜像版本
 docker compose up -d --build
@@ -231,7 +262,7 @@ docker compose up -d
 docker buildx build --platform linux/amd64,linux/arm64 -t yourid/omnibox-cast:latest --push .
 ```
 
-GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `main` 会构建镜像，打 tag 会自动给 `ghcr.io/<owner>/<repo>` 推多架构镜像。第一次用记得在仓库 Settings → Actions 里允许写 packages。
+GitHub Actions 已经配好（[.github/workflows/docker-image.yml](.github/workflows/docker-image.yml)）：推到 `main` 会自动构建并推送 `ghcr.io/einsphoton/awesomeomnibox`（`linux/amd64` + `linux/arm64`），每个 commit 额外打 `sha-xxxxxxx` 标签，打 `v*` tag 会自动生成版本标签。PR 只构建 amd64 做验证，不推送。
 
 ### 目录结构
 
