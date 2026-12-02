@@ -1,5 +1,7 @@
 # OmniBox Cast
 
+[![Build and publish image](https://github.com/Einsphoton/AwesomeOmniBox/actions/workflows/docker-image.yml/badge.svg)](https://github.com/Einsphoton/AwesomeOmniBox/actions/workflows/docker-image.yml)
+
 给 [OmniBox](https://hub.docker.com/r/lampon/omnibox) 网页播放器加一个「投屏」按钮：手机上点一下，视频就跑到客厅的电视或投影仪上播。
 
 ```
