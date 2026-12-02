@@ -154,7 +154,32 @@ export class DlnaProvider {
         CurrentURIMetaData: '',
       });
     }
-    await invoke(av.url, av.type || AV_SERVICE, 'Play', { InstanceID: 0, Speed: '1' });
+    return this.#startPlayback(device);
+  }
+
+  /**
+   * 发 Play。部分电视在 SetAVTransportURI 后会自动开播，此时再发 Play 会返回 701
+   * （Transition not available）。这种情况查一次状态，确实在播就算成功。
+   */
+  async #startPlayback(device) {
+    const av = this.#av(device);
+    try {
+      await invoke(av.url, av.type || AV_SERVICE, 'Play', { InstanceID: 0, Speed: '1' });
+    } catch (err) {
+      const info = await invoke(
+        av.url,
+        av.type || AV_SERVICE,
+        'GetTransportInfo',
+        { InstanceID: 0 },
+        { timeout: 3000, log: this.log },
+      ).catch(() => '');
+      const state = extractTag(info, 'CurrentTransportState');
+      if (/^(PLAYING|TRANSITIONING)$/.test(state)) {
+        this.log.debug('Play 返回错误但设备已在播放，忽略', err.message, state);
+        return { ok: true };
+      }
+      throw err;
+    }
     return { ok: true };
   }
 
@@ -165,9 +190,7 @@ export class DlnaProvider {
   }
 
   async resume(device) {
-    const av = this.#av(device);
-    await invoke(av.url, av.type || AV_SERVICE, 'Play', { InstanceID: 0, Speed: '1' });
-    return { ok: true };
+    return this.#startPlayback(device);
   }
 
   async stop(device) {

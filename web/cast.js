@@ -309,6 +309,7 @@
     busyDeviceId: '',
     loadingDevices: false,
     polling: null,
+    pollingBusy: false,
     dragging: false,
     localPaused: false,
     localWasPlaying: false,
@@ -711,6 +712,18 @@
       refreshDevices(false);
     }
     refreshHealth();
+
+    // 页面刷新后前端状态会清空，但服务端会话还在；拉一次把遥控界面接回来
+    api('/api/session', { timeout: 5000 })
+      .then(function (data) {
+        if (!state.open || !data.session || state.busyDeviceId) return;
+        state.session = data.session;
+        showNowView(state.session);
+        startPolling();
+      })
+      .catch(function () {
+        /* 没有会话或服务暂时不可达时保持设备列表 */
+      });
   }
 
   function closePanel() {
@@ -872,7 +885,9 @@
   function startPolling() {
     if (state.polling) return;
     state.polling = setInterval(function () {
-      if (!state.open) return;
+      // 上一次还没回来就跳过这一轮，慢电视 / 慢网络下不叠请求
+      if (!state.open || state.pollingBusy) return;
+      state.pollingBusy = true;
       api('/api/session', { timeout: 6000 })
         .then(function (data) {
           if (!data.session) {
@@ -887,6 +902,9 @@
         })
         .catch(function () {
           /* 网络抖动不打断 */
+        })
+        .finally(function () {
+          state.pollingBusy = false;
         });
     }, 2000);
   }

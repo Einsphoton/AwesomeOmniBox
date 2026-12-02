@@ -100,11 +100,19 @@ const state = await tab.locator('.obx-state').textContent();
 check(Boolean(state), `状态文案：${state}`);
 await tab.screenshot({ path: outPath('03-casting.png') });
 
-// 5. 停止投屏
+// 5. 刷新页面：服务端会话还在，面板应恢复遥控界面而不是设备列表
+await tab.reload({ waitUntil: 'networkidle' });
+await tab.locator('button.obx-fab').click();
+await tab.waitForTimeout(1400);
+const restoredName = await tab.locator('.obx-now-name').textContent().catch(() => null);
+check(restoredName === '客厅电视 4K', `刷新页面后恢复遥控界面（${restoredName}）`);
+await tab.screenshot({ path: outPath('04-restored.png') });
+
+// 6. 停止投屏
 await tab.locator('.obx-ctrl.is-danger').click();
 await tab.waitForTimeout(1200);
 check(renderer.state.transport === 'STOPPED', '点停止后电视停止播放');
-await tab.screenshot({ path: outPath('04-stopped.png') });
+await tab.screenshot({ path: outPath('05-stopped.png') });
 
 check(errors.length === 0, `页面无 JS 报错${errors.length ? `：${errors.slice(0, 3).join(' | ')}` : ''}`);
 

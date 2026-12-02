@@ -133,6 +133,23 @@ process.env.CAST_DISCOVERY_TIMEOUT = '150';
   assert.equal(rangeRes.headers.get('content-range'), 'bytes 0-99/2048');
   assert.equal((await rangeRes.arrayBuffer()).byteLength, 100);
 
+  // 7.5 源站 302 到子目录：m3u8 里的相对分片要按最终地址解析，不能按原始地址
+  const castRedirect = await json('/api/cast', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      deviceId: device.id,
+      url: `${origin.base}/redirect.m3u8`,
+      mode: 'direct',
+    }),
+  });
+  assert.equal(castRedirect.status, 200);
+  const redirectPlaylist = await (await fetch(renderer.state.currentUri)).text();
+  const redirectLine = redirectPlaylist.split('\n').find((l) => l && !l.startsWith('#'));
+  const redirectSeg = await fetch(redirectLine);
+  assert.equal(redirectSeg.status, 200, `302 后的相对分片应该能拉到：${redirectLine}`);
+  assert.equal((await redirectSeg.arrayBuffer()).byteLength, 1024);
+
   // 8. 停止投屏
   const stop = await json('/api/stop', { method: 'POST' });
   assert.equal(stop.status, 200);

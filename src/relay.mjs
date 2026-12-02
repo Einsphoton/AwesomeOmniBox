@@ -162,10 +162,12 @@ export class Relay {
 
       const contentType = upstream.headers.get('content-type') || '';
       const declaredPlaylist = isPlaylistUrl(entry.url, contentType);
+      // 源站可能 302 到另一个目录，m3u8 里的相对路径要以最终地址为基准
+      const playlistUrl = upstream.url || entry.url;
 
       if (declaredPlaylist) {
         const text = await upstream.text();
-        this.#servePlaylist(req, res, text, entry, publicBase, contentType);
+        this.#servePlaylist(req, res, text, { ...entry, url: playlistUrl }, publicBase, contentType);
         return;
       }
 
@@ -176,7 +178,7 @@ export class Relay {
         const buf = Buffer.from(await upstream.arrayBuffer());
         const text = buf.toString('utf8');
         if (isPlaylistBody(text)) {
-          this.#servePlaylist(req, res, text, entry, publicBase, contentType);
+          this.#servePlaylist(req, res, text, { ...entry, url: playlistUrl }, publicBase, contentType);
           return;
         }
         this.#pipeBuffer(req, res, upstream, buf);

@@ -18,6 +18,16 @@ sub/seg2.ts
 const MP4_HEAD = Buffer.alloc(2048, 0x41);
 const SEGMENT = Buffer.alloc(1024, 0x47);
 
+// 放在子目录里、用相对分片名，用来验证 302 之后的基准地址
+const REDIRECT_PLAYLIST = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXT-X-MEDIA-SEQUENCE:0
+#EXTINF:4.0,
+seg2.ts
+#EXT-X-ENDLIST
+`;
+
 export function createFakeOrigin() {
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -28,6 +38,17 @@ export function createFakeOrigin() {
     if (url.pathname === '/protected.m3u8' && !req.headers.referer) {
       res.writeHead(403);
       res.end('forbidden');
+      return;
+    }
+
+    if (url.pathname === '/redirect.m3u8') {
+      res.writeHead(302, { location: '/sub/master.m3u8' });
+      res.end();
+      return;
+    }
+    if (url.pathname === '/sub/master.m3u8') {
+      res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+      res.end(REDIRECT_PLAYLIST);
       return;
     }
 

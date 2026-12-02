@@ -5,7 +5,7 @@ import { Relay } from '../src/relay.mjs';
 import { parseDeviceDescription } from '../src/dlna/description.mjs';
 import { buildDidlMetadata, buildProtocolInfo } from '../src/dlna/index.mjs';
 import { buildEnvelope, parseTimeToSeconds, secondsToTime, extractTag } from '../src/dlna/control.mjs';
-import { guessMime } from '../src/server.mjs';
+import { guessMime, ensureExtension } from '../src/server.mjs';
 
 const relay = new Relay({ secret: 'unit-secret', userAgent: 'UA/1.0' });
 
@@ -144,4 +144,13 @@ test('按扩展名推断 MIME', () => {
   assert.equal(guessMime('http://a/b/c.mp4'), 'video/mp4');
   assert.equal(guessMime('http://a/b/c.mkv'), 'video/x-matroska');
   assert.equal(guessMime('http://a/b/no-ext'), 'video/mp4');
+});
+
+test('无扩展名的投屏地址补上容器扩展名', () => {
+  assert.equal(ensureExtension('abc123', 'video/mp4'), 'abc123.mp4');
+  assert.equal(ensureExtension('index', 'application/vnd.apple.mpegurl'), 'index.m3u8');
+  assert.equal(ensureExtension('stream', 'video/webm'), 'stream.webm');
+  // 已有扩展名就原样保留
+  assert.equal(ensureExtension('movie.mkv', 'video/x-matroska'), 'movie.mkv');
+  assert.equal(ensureExtension('media', 'video/mpeg'), 'media.mp4');
 });

@@ -54,6 +54,25 @@ export function guessMime(url) {
   return 'video/mp4';
 }
 
+const EXT_BY_MIME = {
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/x-matroska': '.mkv',
+  'video/mp2t': '.ts',
+  'application/vnd.apple.mpegurl': '.m3u8',
+  'audio/mpeg': '.mp3',
+  'audio/aac': '.aac',
+};
+
+/**
+ * 给没有扩展名的地址补一个，部分电视只看 URL 尾巴判断容器格式。
+ * 例如 CDN 的 /stream/abc123 会变成 abc123.mp4。
+ */
+export function ensureExtension(name, mime) {
+  if (/\.[a-z0-9]{1,5}$/i.test(name)) return name;
+  return `${name}${EXT_BY_MIME[String(mime).toLowerCase()] || '.mp4'}`;
+}
+
 function isPlaylist(url) {
   try {
     return /\.m3u8?$/i.test(new URL(url).pathname);
@@ -154,11 +173,11 @@ async function handleCast(req, res, base) {
     return;
   }
 
+  const mime = useRemux ? 'video/mpeg' : guessMime(rawUrl);
   const token = relay.tokenFor(rawUrl, headers);
   // 地址尾巴带扩展名，部分电视靠它判断容器格式
-  const hint = useRemux ? 'stream.ts' : pathHint(rawUrl);
+  const hint = useRemux ? 'stream.ts' : ensureExtension(pathHint(rawUrl), mime);
   const targetUrl = useRemux ? `${base}/ts/${token}/${hint}` : `${base}/r/${token}/${hint}`;
-  const mime = useRemux ? 'video/mpeg' : guessMime(rawUrl);
 
   // 换设备时先把上一台停掉，避免两台电视同时响
   if (session && session.deviceId !== device.id) {
