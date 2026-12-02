@@ -10,6 +10,8 @@ on:
 
 env:
   IMAGE_NAME: ${{ github.repository }}
+  # 默认跟随最新发布；想发稳定版可改成 lampon/omnibox:latest
+  OMNIBOX_IMAGE: lampon/omnibox:v3.2.1-beta.1
 
 jobs:
   test:
@@ -65,4 +67,4 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            BASE_IMAGE=lampon/omnibox:latest
+            BASE_IMAGE=${{ env.OMNIBOX_IMAGE }}

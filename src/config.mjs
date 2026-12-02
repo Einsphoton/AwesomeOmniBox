@@ -25,7 +25,7 @@ const int = (v, dflt) => {
 };
 
 export const config = {
-  version: '1.0.0',
+  version: '1.1.0',
 
   /** 投屏服务端口 */
   port: int(process.env.CAST_PORT, 7024),

@@ -3,12 +3,14 @@ services:
     build:
       context: .
       args:
-        # 完整版带 ffmpeg（推荐，HLS 源能转封装给老电视）
-        # 追求体积可以换成 lampon/omnibox:lite，此时没有 ffmpeg，只有 MP4 直链能投
-        BASE_IMAGE: lampon/omnibox:latest
+        # 默认：截至 2026-10 的最新发布（3.x beta，已实测可平滑迁移 2.x 数据）
+        # 想用 2.x 最后的稳定版：在 .env 里写 OMNIBOX_IMAGE=lampon/omnibox:latest
+        # 追求体积：OMNIBOX_IMAGE=lampon/omnibox:lite（无 ffmpeg，只能投 MP4 直链）
+        BASE_IMAGE: ${OMNIBOX_IMAGE:-lampon/omnibox:v3.2.1-beta.1}
     image: omnibox-cast:latest
     container_name: omnibox-cast
     restart: unless-stopped
+    init: true
     ports:
       # 7023：OmniBox 网页本体（和以前一样）
       # 7024：投屏服务，电视/投影仪必须能访问到这个端口

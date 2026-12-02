@@ -9,6 +9,7 @@
 - 🎯 **为 DLNA 设计**：国产电视、投影仪（小米 / 海信 / TCL / 极米 / 坚果 / 当贝…）的「多屏互动」基本都走 DLNA，覆盖面最广。
 - 🔁 **自带中转**：电视不会带 Referer、也不会解析 m3u8 里的相对路径，全部由服务端代劳，防盗链源也能投。
 - 🧩 **兼容模式**：电视不认 HLS 时，用 ffmpeg 实时转封装成 MPEG-TS，老电视也能播。
+- 🚀 **跟随上游**：默认锁定最新发布 `v3.2.1-beta.1`（已实测可迁移 2.x 数据），`.env` 一行切回 2.x 稳定版。
 - 🐳 **一个镜像搞定**：基于官方镜像叠加，`docker compose up -d` 就能用，数据目录、端口习惯全部保留。
 - 🪶 **零第三方依赖**：Node 标准库实现 SSDP、SOAP、m3u8 重写，镜像只多出几百 KB 源码。
 
@@ -23,10 +24,30 @@ OmniBox 本体是**闭源发布**的：官方镜像里只有编译好的 Go 二�
 | 路径 | 说明 |
 | --- | --- |
 | `/app/main` | 上游后端，原样保留 |
-| `/app/static/index.html` | 构建时在 `</body>` 前注入一段 loader（幂等） |
+| `/app/static/index.html` | 构建时在 `</head>` 前注入一段 loader（幂等） |
 | `/opt/cast/` | 本项目的投屏服务：设备发现、控制、流转发、前端面板 |
 
 好处是上游发版时只要改一个 `BASE_IMAGE` 参数就能跟着升级，不用担心 fork 越飘越远。
+
+---
+
+## 版本选择
+
+| 镜像 | 版本 | 说明 |
+| --- | --- | --- |
+| `lampon/omnibox:v3.2.1-beta.1` | 3.x（默认） | **截至 2026-10 的最新发布**。已实测可从 2.x 数据平滑迁移，投屏层兼容 |
+| `lampon/omnibox:latest` | 2.1.3 | 2.x 最后的稳定版，更保守，老数据无需迁移 |
+| `lampon/omnibox:lite` | 轻量版 | 没有 ffmpeg，只能投 MP4 直链，不推荐 |
+
+切换版本不用改代码，在 `.env` 里写一行即可（参考 [.env.example](.env.example)）：
+
+```bash
+# .env
+OMNIBOX_IMAGE=lampon/omnibox:latest   # 想回稳定版就换成这一行
+```
+
+改完执行 `docker compose up -d --build`。首次从 2.x 升到 3.x 时，上游会自动做数据库迁移，
+日志里能看到 `🔄 开始数据库迁移...` / `✅ 所有迁移执行完成`；建议升级前先备份 `./data`。
 
 ---
 
@@ -37,6 +58,7 @@ OmniBox 本体是**闭源发布**的：官方镜像里只有编译好的 Go 二�
 ```bash
 git clone https://github.com/<你的用户名>/omnibox-cast.git
 cd omnibox-cast
+cp .env.example .env        # 可选：在这里选基镜像版本
 docker compose up -d --build
 ```
 
@@ -49,6 +71,7 @@ docker build -t omnibox-cast .
 
 docker run -d \
   --name omnibox-cast \
+  --init \
   --restart unless-stopped \
   -p 7023:7023 \
   -p 7024:7024 \
@@ -148,18 +171,22 @@ environment:
 
 **镜像要不要用完整版？**
 
-`lampon/omnibox:latest` 带 ffmpeg，能用兼容模式（推荐）。用 `lampon/omnibox:lite` 体积小一半，但只能投 MP4 直链，HLS 源基本投不动。
+默认的 `lampon/omnibox:v3.2.1-beta.1` 和稳定版 `lampon/omnibox:latest` 都带 ffmpeg，能用兼容模式（推荐）。用 `lampon/omnibox:lite` 体积小一半，但只能投 MP4 直链，HLS 源基本投不动。
 
 ---
 
 ## 从源码构建 / 发布
 
 ```bash
-# 本地构建（x86 NAS）
+# 本地构建（x86 NAS），默认基镜像 v3.2.1-beta.1
 docker build -t omnibox-cast .
 
 # 指定基础镜像版本
-docker build --build-arg BASE_IMAGE=lampon/omnibox:v2.1.3 -t omnibox-cast .
+docker build --build-arg BASE_IMAGE=lampon/omnibox:latest -t omnibox-cast .
+
+# 跟随上游更新（会重新拉取基镜像）
+docker compose build --pull
+docker compose up -d
 
 # 多架构（给群晖 ARM / 树莓派）
 docker buildx build --platform linux/amd64,linux/arm64 -t yourid/omnibox-cast:latest --push .
@@ -173,6 +200,7 @@ GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `
 .
 ├── Dockerfile               # FROM lampon/omnibox + 注入
 ├── docker-compose.yml
+├── .env.example             # 切换基镜像版本
 ├── src/
 │   ├── boot.mjs             # 容器入口：同时拉起上游和投屏服务
 │   ├── server.mjs           # HTTP API：设备 / 投屏 / 控制 / 中转
@@ -190,6 +218,7 @@ GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `
 ├── scripts/patch-static.mjs # 构建时改 index.html
 └── test/
     ├── unit.test.mjs
+    ├── patch.test.mjs       # 注入脚本：幂等 / 锚点 / 端口
     ├── integration.test.mjs # 假电视 + 假源站，跑通全链路
     └── ui/capture.mjs       # 真 Chrome 截图冒烟
 ```
@@ -197,7 +226,7 @@ GitHub Actions 已经配好（`.github/workflows/docker-image.yml`）：推到 `
 ### 开发与自测
 
 ```bash
-npm test          # 单测 + 集成测试（假 DLNA 渲染器）+ 真 ffmpeg 转封装测试
+npm test          # 单测 + 注入脚本 + 集成测试（假 DLNA 渲染器）+ 真 ffmpeg 转封装测试
 npm run test:ui   # 真实 Chrome 打开假播放页，截图在 test/ui/out/
 ```
 

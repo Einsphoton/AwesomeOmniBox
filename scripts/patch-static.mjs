@@ -10,7 +10,8 @@ import { readFile, writeFile, copyFile } from 'node:fs/promises';
 import process from 'node:process';
 
 const MARKER = 'omnibox-cast-loader';
-const VERSION = '1.0.0';
+// 版本号从 package.json 读，避免和运行时 config.version 漂移
+const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const target = process.argv[2] || '/app/static/index.html';
 const port = String(process.argv[3] || process.env.CAST_PORT || 7024);
