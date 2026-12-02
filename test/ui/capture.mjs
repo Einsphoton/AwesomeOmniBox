@@ -29,8 +29,9 @@ const origin = await createFakeOrigin().start();
 process.env.CAST_PORT = '0';
 process.env.CAST_SEED_DEVICES = renderer.descriptionUrl;
 
-const { server } = await import('../../src/server.mjs');
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { server, main } = await import('../../src/server.mjs');
+// 走真实启动路径：会探测 ffmpeg、启动设备发现，和容器里的 boot 一致
+await main({ port: 0, host: '127.0.0.1' });
 const bridge = `http://127.0.0.1:${server.address().port}`;
 
 // 生成一段真实可播的测试视频：让 UI 用例走 video.currentSrc 这条路径，截图也好看

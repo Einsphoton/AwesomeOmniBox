@@ -407,12 +407,12 @@ server.on('clientError', (err, socket) => {
   if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
 });
 
-async function main() {
+async function main({ port = config.port, host = '0.0.0.0' } = {}) {
   await remuxer.probe();
 
-  await new Promise((resolve) => server.listen(config.port, '0.0.0.0', resolve));
-  const actualPort = server.address()?.port ?? config.port;
-  log.info(`投屏服务已启动 http://0.0.0.0:${actualPort}`);
+  await new Promise((resolve) => server.listen(port, host, resolve));
+  const actualPort = server.address()?.port ?? port;
+  log.info(`投屏服务已启动 http://${host}:${actualPort}`);
   if (config.publicBase) log.info(`对外地址锁定为 ${config.publicBase}`);
 
   // 启动后先搜一轮，前端打开面板就能立刻看到设备
