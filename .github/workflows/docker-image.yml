@@ -79,7 +79,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             org.opencontainers.image.title=omnibox-cast
-            org.opencontainers.image.description=OmniBox + 一键投屏（DLNA 电视 / 投影仪）
+            org.opencontainers.image.description=OmniBox + 一键投屏（DLNA 电视 / 投影仪），电视直连源站优先
             org.opencontainers.image.version=${{ steps.app.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

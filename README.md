@@ -9,12 +9,39 @@
 ```
 
 - 🎯 **为 DLNA 设计**：国产电视、投影仪（小米 / 海信 / TCL / 极米 / 坚果 / 当贝…）的「多屏互动」基本都走 DLNA，覆盖面最广。
-- 🔁 **自带中转**：电视不会带 Referer、也不会解析 m3u8 里的相对路径，全部由服务端代劳，防盗链源也能投。
+- ⚡ **直连优先**：电视直接拿源站地址、自己去片源下载，流量完全不经过投屏服务——速度上限就是电视自己的带宽，不会被 NAS 或容器拖慢。
+- 🛟 **中转兜底**：源站有防盗链、分片单独签名、或者地址是容器内回环时，自动退回服务端中转，照样能投，并如实告诉你走了哪条路。
 - 🧩 **兼容模式**：电视不认 HLS 时，用 ffmpeg 实时转封装成 MPEG-TS，老电视也能播。
 - 🚀 **跟随上游**：默认锁定最新发布 `v3.2.1-beta.1`（已实测可迁移 2.x 数据），`.env` 一行切回 2.x 稳定版。
 - 🐳 **一个镜像搞定**：基于官方镜像叠加，`docker compose up -d` 就能用，数据目录、端口习惯全部保留。
 - 🧩 **内置两个源**：电影人生（新站 + 人机校验）/ 电影天堂，启动自动注入并接管旧源。
 - 🪶 **零第三方依赖**：Node 标准库实现 SSDP、SOAP、m3u8 重写，镜像只多出几百 KB 源码。
+
+---
+
+## 投屏链路：直连优先，中转兜底
+
+投屏时电视到底从哪里拿视频，决定了速度上限。本项目默认走**直连**：
+
+```
+直连（默认）  :  源站 CDN  ──────────────▶  电视       服务端只发一条播放指令
+中转（兜底）  :  源站 CDN ──▶ 投屏服务 ──▶  电视       服务端要转发全部流量
+转封装（兼容）:  源站 CDN ──▶ ffmpeg ───▶  电视       服务端转码并转发
+```
+
+投屏前服务端会先用「电视的身份」试拉一次源地址（不带 Referer、用电视 UA、只取几 KB），据此决定：
+
+| 情况 | 走哪条路 | 面板显示 |
+| --- | --- | --- |
+| 源站允许匿名访问，电视也认这个格式 | **直连源站** | 绿色「直连源站」 |
+| 源站要 Referer / Cookie / 特定 UA | 服务端中转 | 灰色「服务端中转」 |
+| 电视声明不支持 HLS（老电视 / 老投影仪） | ffmpeg 转封装 | 黄色「兼容转封装」 |
+| 直连投出去了但电视没开播 | 几秒后**自动改走中转** | 灰色「服务端中转」+ 原因 |
+| 地址是 `127.0.0.1` / `localhost` | 服务端中转 | 灰色「服务端中转」 |
+
+直连模式下进度拖动是电视原生能力，不依赖服务端；中转模式下 HLS 也能拖（服务端重写播放列表），只有转封装是一路连续流、不能拖。
+
+面板里随时能看到当前链路；直连时右侧有一个「改用中转」链接，电视直连卡顿可以一键切回中转，不用重新选设备。
 
 ---
 
@@ -28,7 +55,7 @@ OmniBox 本体是**闭源发布**的：官方镜像里只有编译好的 Go 二�
 | --- | --- |
 | `/app/main` | 上游后端，原样保留 |
 | `/app/static/index.html` | 构建时在 `</head>` 前注入一段 loader（幂等） |
-| `/opt/cast/` | 本项目的投屏服务：设备发现、控制、流转发、前端面板 |
+| `/opt/cast/` | 本项目的投屏服务：设备发现、控制、直连下发、必要时中转、前端面板 |
 
 好处是上游发版时只要改一个 `BASE_IMAGE` 参数就能跟着升级，不用担心 fork 越飘越远。
 
@@ -98,7 +125,7 @@ docker run -d \
 | `latest` | `main` 最新构建 |
 | `main` | `main` 分支最新构建 |
 | `sha-xxxxxxx` | 每个提交的不可变镜像 |
-| `v1.2.0` 等 | 打 `v*` tag 时的版本镜像 |
+| `v1.3.0` 等 | 打 `v*` tag 时的版本镜像 |
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
@@ -119,7 +146,7 @@ docker run -d \
 
 ```bash
 git clone https://github.com/Einsphoton/AwesomeOmniBox.git
-cd omnibox-cast
+cd AwesomeOmniBox
 cp .env.example .env        # 可选：在这里选基镜像版本
 
 # 用 Actions 构建好的现成镜像（推荐）
@@ -147,12 +174,48 @@ docker run -d \
   omnibox-cast
 ```
 
+### 方式三：NAS 的 Docker 项目（绿联 / 群晖 / 威联通）
+
+NAS 上不用克隆仓库，直接用现成镜像。仓库里放了一份纯 pull 的 compose：[docker-compose.pull.yml](docker-compose.pull.yml)。
+
+**绿联 NAS（UGOS Pro）**：打开「Docker」应用 → 左侧「项目」→「创建」：
+
+| 项 | 填什么 |
+| --- | --- |
+| 项目名称 | `omnibox-cast` |
+| 存放路径 | 如 `/volume1/docker/omnibox-cast`（按你的存储空间选） |
+| 来源 | 选「创建 docker-compose.yml」/ 手动输入 |
+
+把下面这段粘进去，点「部署」：
+
+```yaml
+services:
+  omnibox-cast:
+    image: ghcr.io/einsphoton/awesomeomnibox:latest
+    container_name: omnibox-cast
+    restart: unless-stopped
+    init: true
+    ports:
+      - "7023:7023"
+      - "7024:7024"
+    environment:
+      TZ: Asia/Shanghai
+      CAST_PREFER_DIRECT: "1"
+      CAST_AUTO_FALLBACK: "1"
+    volumes:
+      - /volume1/docker/omnibox-cast:/app/data
+```
+
+> 数据目录写**绝对路径**（绿联的「存放路径」不会自动映射成相对路径）。如果 GHCR 包还是私有的，先在「Docker → 镜像仓库 → 添加」里登记 `ghcr.io`，用户名填 GitHub 用户名，密码填有 `read:packages` 权限的 Personal Access Token；公开后就不用登录了。
+
+装完访问 `http://NAS地址:7023`。群晖「Container Manager → 项目 → 新增」、威联通「Container Station → 应用程序 → 创建」的填法一致，只需要把数据目录换成各自的路径（群晖 `/volume1/docker/...`、威联通 `/share/Container/...`）。
+
 ### 端口说明
 
 | 端口 | 用途 | 谁能访问 |
 | --- | --- | --- |
 | `7023` | OmniBox 网页本体 | 手机 / 电脑浏览器 |
-| `7024` | 投屏服务（设备发现、流中转） | 浏览器 **和电视** 都要能访问 |
+| `7024` | 投屏服务（设备发现、下发直连地址、必要时中转） | 浏览器 **和电视** 都要能访问 |
 
 > 电视必须能访问到 `7024`，否则点了投屏它会一直在转圈。这是最常见的失败原因。
 
@@ -202,8 +265,9 @@ environment:
 几个细节：
 
 - **投屏后本机自动暂停**，可以在面板里关掉这个行为；停止投屏会把本机播放恢复。
-- **兼容模式**（默认开）：HLS 源用 ffmpeg 转封装成 MPEG-TS 再给电视。老电视必须开；新电视觉得浪费可以直接关掉（关掉后是 HLS 直连，可以拖进度）。
-- 兼容模式下进度条会置灰——转封装是一路连续流，没法 seek。
+- **优先直连源站**（默认开）：电视自己去源站下载，服务端不转发流量，速度最快。关掉后所有投屏都走服务端中转。
+- **兼容模式**（默认开）：只在「电视声明不支持 HLS」或「源站必须中转」时才会用到，用 ffmpeg 转封装成 MPEG-TS。新电视一般用不上，可以关掉。
+- 转封装模式下进度条会置灰——那是一路连续流，没法 seek；直连 / 中转都能正常拖进度。
 - 投屏状态会一直保留，关掉网页也不影响电视播放；刷新页面后打开面板会直接回到遥控界面，随时可以停止。
 
 ---
@@ -218,6 +282,14 @@ environment:
 | `CAST_SEED_DEVICES` | — | 逗号分隔的设备描述地址，SSDP 搜不到时兜底 |
 | `CAST_USER_AGENT` | Chrome UA | 中转拉流时的 UA |
 | `CAST_REFERER` | 源站根域 | 中转拉流时的 Referer |
+| `CAST_PREFER_DIRECT` | `1` | 优先让电视直连源站（服务端不转发流量）。`0` = 全部走中转 |
+| `CAST_AUTO_FALLBACK` | `1` | 直连投出去但电视没开播时，自动改用中转 |
+| `CAST_FALLBACK_DELAY` | `8000` | 直连后多久开始检查电视有没有开播（毫秒） |
+| `CAST_FALLBACK_CHECKS` | `2` | 检查几次都没播就退回中转 |
+| `CAST_PROBE_TIMEOUT` | `4500` | 直连探测超时（毫秒） |
+| `CAST_PROBE_CACHE` | `120000` | 直连探测结果缓存（毫秒） |
+| `CAST_TV_UA` | 电视 UA | 探测直连时伪装的 UA，用来问出电视的真实待遇 |
+| `CAST_PROBE_LOOPBACK` | `1` | `127.0.0.1/localhost` 判为电视访问不到。仅本机联调时设 `0` |
 | `CAST_REMUX` | `1` | `0` 关闭 ffmpeg 兼容模式 |
 | `CAST_FFMPEG` | `ffmpeg` | ffmpeg 路径 |
 | `CAST_TOKEN_TTL` | `43200` | 中转链接有效期（秒） |
@@ -241,6 +313,14 @@ environment:
 1. 先确认电视能访问投屏服务：在电视自带浏览器里打开 `http://NAS:7024/health`，能看到 JSON 就通。
 2. 源站可能有防盗链，试试 `CAST_REFERER=https://源站域名/`。
 3. 打开 `CAST_LOG_LEVEL=debug`，`docker logs -f omnibox-cast` 看中转有没有 403/超时。
+
+**怎么确认电视是直连还是中转？**
+
+看面板里设备名下面的小标签：绿色「直连源站」= 电视自己从片源下载；灰色「服务端中转」= 走投屏服务转发；黄色「兼容转封装」= 服务端在用 ffmpeg 转。标签旁的文案会写原因（例如「源站要求防盗链头」）。也可以 `curl http://NAS:7024/api/session` 看 `mode` / `reason` / `targetUrl`。
+
+**电视直连时很卡 / 播不动？**
+
+先点面板里的「改用中转」试试。如果中转流畅而直连卡，通常是电视到源站的线路差（比如源站在境外），中转反而借了 NAS 的网络。想默认全部走中转，设 `CAST_PREFER_DIRECT=0`。
 
 **列表里是空的**
 

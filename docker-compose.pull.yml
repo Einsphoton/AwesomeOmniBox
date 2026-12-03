@@ -1,0 +1,31 @@
+# 只用现成镜像：不克隆仓库、不本地构建，适合 NAS / 小主机
+#
+#   docker compose -f docker-compose.pull.yml up -d
+#
+# 绿联 NAS：Docker → 项目 → 创建，把 services 段粘进去即可（路径按你的存储空间改）。
+services:
+  omnibox-cast:
+    image: ghcr.io/einsphoton/awesomeomnibox:latest
+    container_name: omnibox-cast
+    restart: unless-stopped
+    # 让 Node 正确回收子进程（上游 Go 进程 + 投屏服务）
+    init: true
+    ports:
+      # 7023：OmniBox 网页（宿主机端口可以改，比如 17023:7023）
+      - "7023:7023"
+      # 7024：投屏服务。端口写死在前端注入脚本里，宿主机这一侧不要再改
+      - "7024:7024"
+    environment:
+      TZ: Asia/Shanghai
+      # 电视直连源站（服务端不转发流量，速度最快）
+      CAST_PREFER_DIRECT: "1"
+      # 直连没开播时自动退回中转
+      CAST_AUTO_FALLBACK: "1"
+      # 电视访问不到自动推导的地址时手动锁死（多网卡 NAS / 反代）：
+      # CAST_PUBLIC_BASE: http://192.168.1.10:7024
+      # 搜不到设备时手动指定电视的 UPnP 描述地址：
+      # CAST_SEED_DEVICES: http://192.168.1.20:49152/description.xml
+      # CAST_LOG_LEVEL: debug
+    volumes:
+      # 换成你的数据目录；绿联 NAS 一般是 /volume1/docker/omnibox-cast
+      - ./data:/app/data

@@ -23,8 +23,43 @@ const RC_SERVICE = 'urn:schemas-upnp-org:service:RenderingControl:1';
 /** DLNA 播放器对 protocolInfo 比较敏感，尽量给全 */
 const DLNA_FLAGS = '01700000000000000000000000000000';
 
+/** SinkProtocolInfo 里 HLS 的各种写法 */
+const HLS_MIMES = new Set([
+  'application/vnd.apple.mpegurl',
+  'application/x-mpegurl',
+  'application/mpegurl',
+  'audio/mpegurl',
+  'audio/x-mpegurl',
+]);
+
+/** 设备能力缓存时长：电视重启/换输入源后能力不会变，缓存久一点 */
+const SINK_TTL = 10 * 60 * 1000;
+
 export function buildProtocolInfo(mime) {
   return `http-get:*:${mime}:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=${DLNA_FLAGS}`;
+}
+
+/**
+ * 解析 ConnectionManager 的 SinkProtocolInfo，取出电视声明能播的 MIME。
+ * 形如 http-get:*:video/mp4:*,http-get:*:video/mpeg:*,...
+ */
+export function parseSinkProtocolInfo(value) {
+  const out = new Set();
+  for (const item of String(value || '').split(',')) {
+    const parts = item.trim().split(':');
+    if (parts.length < 3) continue;
+    const mime = String(parts[2] || '').trim().toLowerCase();
+    if (mime) out.add(mime);
+  }
+  return out;
+}
+
+/** 一组 MIME 里是否包含 HLS */
+export function mimesSupportHls(mimes) {
+  if (!mimes) return null;
+  if (mimes.has('*/*') || mimes.has('video/*')) return true;
+  for (const mime of HLS_MIMES) if (mimes.has(mime)) return true;
+  return false;
 }
 
 export function buildDidlMetadata({ title, url, mime }) {
@@ -48,6 +83,8 @@ export class DlnaProvider {
     this.devices = new Map();
     this.lastDiscoverAt = 0;
     this.discovering = null;
+    /** @type {Map<string, {at:number, mimes:Set<string>|null}>} */
+    this.sinkCache = new Map();
   }
 
   /** 服务地址 */
@@ -170,6 +207,55 @@ export class DlnaProvider {
       manufacturer: d.manufacturer,
       supportsVolume: Boolean(d.services.renderingControl),
     }));
+  }
+
+  /**
+   * 电视自己声明支持的 MIME 集合（ConnectionManager/SinkProtocolInfo）。
+   * 拿不到（设备没有 ConnectionManager 或调用失败）时返回 null，表示「未知」，
+   * 调用方应当按「可能支持」处理，不要因为查不到就降级。
+   */
+  async sinkMimes(device) {
+    const cached = this.sinkCache.get(device.id);
+    if (cached && Date.now() - cached.at < SINK_TTL) return cached.mimes;
+
+    let mimes = null;
+    const cm = device?.services?.connectionManager;
+    if (cm) {
+      try {
+        const xml = await invoke(
+          cm.url,
+          cm.type || 'urn:schemas-upnp-org:service:ConnectionManager:1',
+          'GetProtocolInfo',
+          {},
+          { timeout: 3500, log: this.log },
+        );
+        const parsed = parseSinkProtocolInfo(extractTag(xml, 'SinkProtocolInfo'));
+        if (parsed.size) mimes = parsed;
+      } catch (err) {
+        this.log.debug('GetProtocolInfo 失败', device.name, err.message);
+      }
+    }
+    this.sinkCache.set(device.id, { at: Date.now(), mimes });
+    return mimes;
+  }
+
+  /** 电视是否声明支持某个 MIME；null 表示能力未知 */
+  async supportsMime(device, mime) {
+    const mimes = await this.sinkMimes(device);
+    if (!mimes) return null;
+    const want = String(mime || '').toLowerCase();
+    if (!want) return null;
+    if (mimes.has(want)) return true;
+    if (mimes.has('*/*') || mimes.has('video/*')) return true;
+    if (HLS_MIMES.has(want)) {
+      for (const alias of HLS_MIMES) if (mimes.has(alias)) return true;
+    }
+    return false;
+  }
+
+  /** 电视是否声明支持 HLS；null 表示未知 */
+  async supportsHls(device) {
+    return mimesSupportHls(await this.sinkMimes(device));
   }
 
   async play(device, { url, mime = 'video/mp4', title = 'OmniBox' }) {

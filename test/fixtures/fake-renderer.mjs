@@ -6,6 +6,11 @@ import http from 'node:http';
 
 const AV = 'urn:schemas-upnp-org:service:AVTransport:1';
 const RC = 'urn:schemas-upnp-org:service:RenderingControl:1';
+const CM = 'urn:schemas-upnp-org:service:ConnectionManager:1';
+
+/** 默认假装是一台「能播 HLS 和 MP4」的电视 */
+export const DEFAULT_SINK_PROTOCOL_INFO =
+  'http-get:*:video/mp4:*,http-get:*:video/mpeg:*,http-get:*:application/vnd.apple.mpegurl:*';
 
 function envelope(serviceType, action, inner) {
   return (
@@ -22,16 +27,22 @@ function bodyTag(xml, name) {
   return m ? m[1] : '';
 }
 
-export function createFakeRenderer({ name = '客厅电视 4K', udn = 'uuid:fake-renderer-1' } = {}) {
+export function createFakeRenderer({
+  name = '客厅电视 4K',
+  udn = 'uuid:fake-renderer-1',
+  sinkProtocolInfo = DEFAULT_SINK_PROTOCOL_INFO,
+  failFirstPlay = false,
+} = {}) {
   /** @type {Array<{action:string, service:string, args:object}>} */
   const calls = [];
   const state = {
-    transport: 'STOPPED',
+    transport: 'NO_MEDIA_PRESENT',
     position: 0,
     duration: 7200,
     volume: 30,
     currentUri: '',
     currentMetadata: '',
+    plays: 0,
   };
 
   const description = () =>
@@ -59,6 +70,17 @@ export function createFakeRenderer({ name = '客厅电视 4K', udn = 'uuid:fake-
         <eventSubURL>/event/rc</eventSubURL>
         <SCPDURL>/scpd/rc.xml</SCPDURL>
       </service>
+      ${
+        sinkProtocolInfo === null
+          ? ''
+          : `<service>
+        <serviceType>${CM}</serviceType>
+        <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
+        <controlURL>/control/cm</controlURL>
+        <eventSubURL>/event/cm</eventSubURL>
+        <SCPDURL>/scpd/cm.xml</SCPDURL>
+      </service>`
+      }
     </serviceList>
   </device>
 </root>`;
@@ -69,7 +91,7 @@ export function createFakeRenderer({ name = '客厅电视 4K', udn = 'uuid:fake-
       res.end(description());
       return;
     }
-    if (req.method === 'POST' && (req.url === '/control/av' || req.url === '/control/rc')) {
+    if (req.method === 'POST' && (req.url === '/control/av' || req.url === '/control/rc' || req.url === '/control/cm')) {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const body = Buffer.concat(chunks).toString('utf8');
@@ -85,6 +107,12 @@ export function createFakeRenderer({ name = '客厅电视 4K', udn = 'uuid:fake-
           state.currentMetadata = bodyTag(body, 'CurrentURIMetaData');
           break;
         case 'Play':
+          state.plays += 1;
+          // 模拟「直连地址电视播不了」：第一次 Play 静默失败，停在 NO_MEDIA_PRESENT
+          if (failFirstPlay && state.plays === 1) {
+            state.transport = 'NO_MEDIA_PRESENT';
+            break;
+          }
           state.transport = 'PLAYING';
           break;
         case 'Pause':
@@ -107,6 +135,11 @@ export function createFakeRenderer({ name = '客厅电视 4K', udn = 'uuid:fake-
             `<TrackDuration>${toTime(state.duration)}</TrackDuration>` +
             `<RelTime>${toTime(state.position)}</RelTime>` +
             `<TrackURI>${state.currentUri}</TrackURI>`;
+          break;
+        case 'GetProtocolInfo':
+          inner =
+            '<SourceProtocolInfo></SourceProtocolInfo>' +
+            `<SinkProtocolInfo>${sinkProtocolInfo || ''}</SinkProtocolInfo>`;
           break;
         case 'GetVolume':
           inner = `<CurrentVolume>${state.volume}</CurrentVolume>`;

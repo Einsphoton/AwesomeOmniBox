@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 
 import { Relay } from '../src/relay.mjs';
 import { parseDeviceDescription } from '../src/dlna/description.mjs';
-import { buildDidlMetadata, buildProtocolInfo } from '../src/dlna/index.mjs';
+import {
+  buildDidlMetadata,
+  buildProtocolInfo,
+  parseSinkProtocolInfo,
+  mimesSupportHls,
+} from '../src/dlna/index.mjs';
+import { planCast } from '../src/cast-plan.mjs';
+import { SourceProbe, isLoopbackUrl, firstMediaUri } from '../src/source-probe.mjs';
 import { buildEnvelope, parseTimeToSeconds, secondsToTime, extractTag } from '../src/dlna/control.mjs';
 import { guessMime, ensureExtension } from '../src/server.mjs';
 
@@ -153,4 +160,138 @@ test('无扩展名的投屏地址补上容器扩展名', () => {
   // 已有扩展名就原样保留
   assert.equal(ensureExtension('movie.mkv', 'video/x-matroska'), 'movie.mkv');
   assert.equal(ensureExtension('media', 'video/mpeg'), 'media.mp4');
+});
+
+// ---------------------------------------------------------------- 直连优先决策
+
+test('能直连就直连，不碰中转', () => {
+  const plan = planCast({
+    requested: 'auto',
+    hls: true,
+    remuxAvailable: true,
+    probe: { directOk: true, reason: '源站可匿名访问' },
+  });
+  assert.equal(plan.mode, 'source');
+  assert.equal(plan.label, '直连源站');
+});
+
+test('电视声明不认 HLS：优先转封装兜底', () => {
+  const base = { requested: 'auto', hls: true, probe: { directOk: true }, deviceSupportsHls: false };
+  assert.equal(planCast({ ...base, remuxAvailable: true, allowRemux: true }).mode, 'remux');
+  // 没有 ffmpeg 时只能退回中转
+  assert.equal(planCast({ ...base, remuxAvailable: false }).mode, 'relay');
+  // 用户关掉兼容模式
+  assert.equal(planCast({ ...base, remuxAvailable: true, allowRemux: false }).mode, 'relay');
+});
+
+test('直连不可行：HLS 转封装，普通文件走中转', () => {
+  const blocked = { directOk: false, reason: '源站要求防盗链头' };
+  assert.equal(planCast({ hls: true, remuxAvailable: true, probe: blocked }).mode, 'remux');
+  assert.equal(planCast({ hls: false, remuxAvailable: true, probe: blocked }).mode, 'relay');
+  // 没有 ffmpeg 时 HLS 也只能中转
+  assert.equal(planCast({ hls: true, remuxAvailable: false, probe: blocked }).mode, 'relay');
+});
+
+test('关掉「优先直连」不再尝试直连', () => {
+  const plan = planCast({
+    preferDirect: false,
+    hls: false,
+    probe: { directOk: true },
+    remuxAvailable: true,
+  });
+  assert.equal(plan.mode, 'relay');
+  assert.match(plan.reason, /关闭直连/);
+});
+
+test('手动模式优先生效', () => {
+  const probe = { directOk: true };
+  assert.equal(planCast({ requested: 'relay', probe }).mode, 'relay');
+  assert.equal(planCast({ requested: 'remux', probe }).mode, 'remux');
+  assert.equal(planCast({ requested: 'source', probe: { directOk: false } }).mode, 'source');
+});
+
+test('回环地址识别', () => {
+  assert.equal(isLoopbackUrl('http://127.0.0.1:8080/a.m3u8'), true);
+  assert.equal(isLoopbackUrl('http://localhost/a.mp4'), true);
+  assert.equal(isLoopbackUrl('http://[::1]/a.mp4'), true);
+  assert.equal(isLoopbackUrl('http://192.168.1.10:8080/a.mp4'), false);
+  assert.equal(isLoopbackUrl('http://cdn.example.com/a.mp4'), false);
+  assert.equal(isLoopbackUrl('not a url'), false);
+});
+
+test('从播放列表里取第一个分片地址', () => {
+  const body = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\nseg1.ts\nseg2.ts\n';
+  assert.equal(firstMediaUri(body, 'http://a.test/x/y.m3u8'), 'http://a.test/x/seg1.ts');
+  assert.equal(firstMediaUri('#EXTM3U\n', 'http://a.test/y.m3u8'), '');
+});
+
+test('SinkProtocolInfo 解析与 HLS 能力判断', () => {
+  const mimes = parseSinkProtocolInfo(
+    'http-get:*:video/mp4:*,http-get:*:video/mpeg:*,http-get:*:application/x-mpegURL:*',
+  );
+  assert.equal(mimes.has('video/mp4'), true);
+  assert.equal(mimes.has('application/x-mpegurl'), true);
+  assert.equal(mimesSupportHls(mimes), true);
+  assert.equal(mimesSupportHls(parseSinkProtocolInfo('http-get:*:video/mp4:*')), false);
+  assert.equal(mimesSupportHls(null), null);
+  assert.equal(mimesSupportHls(parseSinkProtocolInfo('http-get:*:video/*:*')), true);
+});
+
+// ---------------------------------------------------------------- 直连探测
+
+test('直连探测：要 Referer 的源站会被判定为「需要头」', async (t) => {
+  const http = await import('node:http');
+  const origin = http.createServer((req, res) => {
+    if (!req.headers.referer) {
+      res.writeHead(403);
+      res.end('forbidden');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+    res.end('#EXTM3U\n#EXTINF:4,\nseg.ts\n');
+  });
+  await new Promise((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => origin.close(resolve)));
+  const port = origin.address().port;
+
+  const probe = new SourceProbe({
+    config: { probeLoopback: false, probeTimeout: 1500, probeCache: 0, tvUserAgent: 'TV/1.0' },
+  });
+  const result = await probe.inspect(`http://127.0.0.1:${port}/a.m3u8`, {
+    headers: { referer: `http://127.0.0.1:${port}/` },
+  });
+  assert.equal(result.directOk, false);
+  assert.equal(result.needHeaders, true);
+  assert.equal(result.hls, true);
+  assert.match(result.reason, /防盗链/);
+});
+
+test('直连探测：分片单独签名的播放列表不算可直连', async (t) => {
+  const http = await import('node:http');
+  const origin = http.createServer((req, res) => {
+    if (req.url === '/master.m3u8') {
+      res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+      res.end('#EXTM3U\n#EXTINF:4,\nseg.ts\n');
+      return;
+    }
+    res.writeHead(403);
+    res.end('forbidden');
+  });
+  await new Promise((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => origin.close(resolve)));
+  const port = origin.address().port;
+
+  const probe = new SourceProbe({
+    config: { probeLoopback: false, probeTimeout: 1500, probeCache: 0, tvUserAgent: 'TV/1.0' },
+  });
+  const result = await probe.inspect(`http://127.0.0.1:${port}/master.m3u8`);
+  assert.equal(result.directOk, false);
+  assert.match(result.reason, /分片/);
+});
+
+test('直连探测：回环地址默认直接判死', async () => {
+  const probe = new SourceProbe({ config: { probeTimeout: 500, probeCache: 0, tvUserAgent: 'TV/1.0' } });
+  const result = await probe.inspect('http://127.0.0.1:9/a.m3u8');
+  assert.equal(result.directOk, false);
+  assert.match(result.reason, /回环/);
 });

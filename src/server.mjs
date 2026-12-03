@@ -1,5 +1,5 @@
 /**
- * 投屏服务（HTTP）：设备发现、发起投屏、播放控制、流中转、前端静态资源。
+ * 投屏服务（HTTP）：设备发现、发起投屏（直连优先，必要时中转/转封装）、播放控制、前端静态资源。
  *
  * 端口默认 7024，和上游 OmniBox（7023）分开互不打扰：
  *   7023 -> OmniBox 本体（Go）
@@ -10,12 +10,14 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.mjs';
 import { log as rootLog } from './log.mjs';
-import { randomId, readJsonBody, sendJson, pathHint } from './util.mjs';
+import { randomId, readJsonBody, sendJson, pathHint, sleep } from './util.mjs';
 import { Relay } from './relay.mjs';
 import { DlnaProvider } from './dlna/index.mjs';
 import { lanPrefixFromBase } from './dlna/scan.mjs';
 import { loadManualDevices, saveManualDevice } from './manual-devices.mjs';
 import { Remuxer } from './remux.mjs';
+import { SourceProbe } from './source-probe.mjs';
+import { planCast, CAST_MODE, CAST_MODE_HINT, modeLabel } from './cast-plan.mjs';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
 const log = rootLog.child('[server]');
@@ -33,6 +35,12 @@ const relay = new Relay({
 
 const dlna = new DlnaProvider({ config, log });
 const remuxer = new Remuxer({ config, log });
+const probe = new SourceProbe({ config, log });
+
+/** 最近一次投屏的上下文：自动退回中转、手动切换都要用 */
+let castContext = null;
+/** 直连启动后的「到底播没播」检查定时器 */
+let fallbackTimer = null;
 
 const MIME_BY_EXT = [
   [/\.m3u8?$/i, 'application/vnd.apple.mpegurl'],
@@ -124,10 +132,15 @@ async function handleHealth(req, res, base) {
       dlna: true,
       remux: remuxer.available,
       lanScan: config.lanScanEnabled,
+      // 支持电视直连源站（服务端不转发流量）
+      direct: true,
+      probe: true,
     },
     defaults: {
       userAgent: config.userAgent,
       referer: config.referer,
+      preferDirect: config.preferDirect,
+      autoFallback: config.autoFallback,
     },
   });
 }
@@ -198,13 +211,136 @@ async function handleAddDevice(req, res) {
   sendJson(res, 200, { ok: true, devices: added.map(devicePublic) });
 }
 
+const CAST_MODES = new Set(['auto', CAST_MODE.SOURCE, CAST_MODE.RELAY, CAST_MODE.REMUX]);
+
+/** 源站真实的内容类型：优先用探测结果，其次按扩展名猜 */
+function effectiveMime(url, { hls = false, contentType = '' } = {}) {
+  if (hls) return 'application/vnd.apple.mpegurl';
+  const ct = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (/^(video|audio)\//.test(ct)) return ct;
+  return guessMime(url);
+}
+
+/** 直连不行时的兜底：HLS 能转封装就转封装，否则中转 */
+function fallbackPlan(ctx, reason) {
+  const mode = ctx.hls && ctx.allowRemux && remuxer.available ? CAST_MODE.REMUX : CAST_MODE.RELAY;
+  return { mode, reason, label: modeLabel(mode), hint: CAST_MODE_HINT[mode] };
+}
+
+/**
+ * 真正发起一次投屏。
+ *
+ * 直连模式下 targetUrl 就是源站地址本身，电视自己下载，服务端完全不碰数据流。
+ */
+async function startCast(device, ctx, plan, { fallback = null } = {}) {
+  clearTimeout(fallbackTimer);
+  fallbackTimer = null;
+
+  const { rawUrl, headers, title } = ctx;
+  const mime =
+    plan.mode === CAST_MODE.REMUX
+      ? 'video/mpeg'
+      : effectiveMime(rawUrl, { hls: ctx.hls, contentType: ctx.contentType });
+
+  let targetUrl = rawUrl;
+  if (plan.mode !== CAST_MODE.SOURCE) {
+    const token = relay.tokenFor(rawUrl, headers);
+    // 地址尾巴带扩展名，部分电视靠它判断容器格式
+    const hint = plan.mode === CAST_MODE.REMUX ? 'stream.ts' : ensureExtension(pathHint(rawUrl), mime);
+    targetUrl = plan.mode === CAST_MODE.REMUX ? `${ctx.base}/ts/${token}/${hint}` : `${ctx.base}/r/${token}/${hint}`;
+  }
+
+  // 换设备时先把上一台停掉，避免两台电视同时响
+  if (session && session.deviceId !== device.id) {
+    const previous = dlna.get(session.deviceId);
+    if (previous) await dlna.stop(previous).catch((err) => log.debug('停止旧会话失败', err.message));
+  }
+
+  const started = Date.now();
+  await dlna.play(device, { url: targetUrl, mime, title });
+
+  session = {
+    id: randomId(6),
+    deviceId: device.id,
+    deviceName: device.name,
+    deviceModel: device.model,
+    mode: plan.mode,
+    modeLabel: modeLabel(plan.mode),
+    reason: plan.reason,
+    direct: plan.mode === CAST_MODE.SOURCE,
+    seekable: plan.mode !== CAST_MODE.REMUX,
+    title,
+    originUrl: rawUrl,
+    targetUrl,
+    mime,
+    fallback,
+    startedAt: new Date().toISOString(),
+  };
+  castContext = ctx;
+  log.info(
+    `投屏成功 -> ${device.name}`,
+    `mode=${plan.mode} ${plan.reason}`,
+    `${Date.now() - started}ms`,
+    targetUrl.slice(0, 100),
+  );
+  if (plan.mode === CAST_MODE.SOURCE) scheduleDirectCheck(session.id);
+  return session;
+}
+
+/**
+ * 直连投出去不代表电视真的播起来了（老电视不认 HLS、源站限速、IP 不通都会静默失败）。
+ * 隔几秒查一次状态，只要还是 STOPPED / NO_MEDIA_PRESENT 就自动退回中转。
+ * 正在播放 / 正在缓冲的电视不会被打扰。
+ */
+function scheduleDirectCheck(sessionId, attempt = 1) {
+  if (!config.autoFallback) return;
+  clearTimeout(fallbackTimer);
+  fallbackTimer = setTimeout(async () => {
+    fallbackTimer = null;
+    if (!session || session.id !== sessionId || session.mode !== CAST_MODE.SOURCE) return;
+    const device = dlna.get(session.deviceId);
+    const ctx = castContext;
+    if (!device || !ctx) return;
+
+    let transport = 'UNKNOWN';
+    try {
+      transport = String((await dlna.status(device)).transport || 'UNKNOWN');
+    } catch (err) {
+      log.debug('直连状态检查失败', err.message);
+      return;
+    }
+
+    if (!/^(STOPPED|NO_MEDIA_PRESENT)$/.test(transport)) return;
+    if (attempt < config.fallbackChecks) {
+      scheduleDirectCheck(sessionId, attempt + 1);
+      return;
+    }
+
+    log.warn(`「${device.name}」直连 ${attempt} 次检查都没开播，自动改用中转`);
+    try {
+      await sleep(300); // 让电视从 STOPPED 回到可再次 SetAVTransportURI
+      const plan = fallbackPlan(ctx, '直连没有开播，已自动改用中转');
+      await startCast(device, ctx, plan, {
+        fallback: { from: CAST_MODE.SOURCE, reason: plan.reason, at: new Date().toISOString() },
+      });
+    } catch (err) {
+      log.warn('自动退回中转失败', err.message);
+    }
+  }, config.fallbackDelay);
+  fallbackTimer.unref?.();
+}
+
 async function handleCast(req, res, base) {
   const body = await readJsonBody(req);
   const deviceId = String(body.deviceId || '');
   const rawUrl = String(body.url || '').trim();
   const title = String(body.title || 'OmniBox').slice(0, 200);
-  const mode = String(body.mode || 'auto');
+  let mode = String(body.mode || 'auto').toLowerCase();
+  // 兼容旧前端：以前的 'direct' 指「中转但不转封装」
+  if (mode === 'direct') mode = CAST_MODE.RELAY;
   const headers = body.headers && typeof body.headers === 'object' ? body.headers : {};
+  const preferDirect = body.preferDirect === undefined ? config.preferDirect : Boolean(body.preferDirect);
+  const allowRemux = body.allowRemux === undefined ? true : Boolean(body.allowRemux);
 
   if (!/^https?:\/\//i.test(rawUrl)) {
     sendJson(res, 400, { ok: false, error: '播放地址无效，只支持 http(s) 链接' });
@@ -212,6 +348,10 @@ async function handleCast(req, res, base) {
   }
   if (!deviceId) {
     sendJson(res, 400, { ok: false, error: '缺少投屏设备' });
+    return;
+  }
+  if (!CAST_MODES.has(mode)) {
+    sendJson(res, 400, { ok: false, error: `未知投屏模式: ${mode}` });
     return;
   }
 
@@ -225,52 +365,49 @@ async function handleCast(req, res, base) {
     return;
   }
 
-  const playlist = isPlaylist(rawUrl);
-  let useRemux = false;
-  if (mode === 'remux') useRemux = true;
-  else if (mode === 'direct') useRemux = false;
-  else useRemux = playlist && remuxer.available;
+  // 只有「自动 + 允许直连」才值得花几百毫秒探测；手动模式按用户说的来
+  const probeResult = mode === 'auto' && preferDirect ? await probe.inspect(rawUrl, { headers }) : null;
+  const hls = probeResult ? probeResult.hls : isPlaylist(rawUrl);
 
-  if (useRemux && !remuxer.available) {
+  // 直连前多问一句：电视自己认不认 HLS（拿不到能力就当它认，别误降级）
+  const deviceSupportsHls =
+    probeResult?.directOk && hls ? await dlna.supportsHls(device).catch(() => null) : null;
+
+  const plan = planCast({
+    requested: mode,
+    preferDirect,
+    allowRemux,
+    remuxAvailable: remuxer.available,
+    hls,
+    probe: probeResult,
+    deviceSupportsHls,
+  });
+
+  if (plan.mode === CAST_MODE.REMUX && !remuxer.available) {
     sendJson(res, 400, { ok: false, error: '兼容模式需要容器内安装 ffmpeg（请使用完整版镜像）' });
     return;
   }
 
-  const mime = useRemux ? 'video/mpeg' : guessMime(rawUrl);
-  const token = relay.tokenFor(rawUrl, headers);
-  // 地址尾巴带扩展名，部分电视靠它判断容器格式
-  const hint = useRemux ? 'stream.ts' : ensureExtension(pathHint(rawUrl), mime);
-  const targetUrl = useRemux ? `${base}/ts/${token}/${hint}` : `${base}/r/${token}/${hint}`;
+  const ctx = { rawUrl, headers, title, base, allowRemux, hls, contentType: probeResult?.contentType || '' };
 
-  // 换设备时先把上一台停掉，避免两台电视同时响
-  if (session && session.deviceId !== device.id) {
-    const previous = dlna.get(session.deviceId);
-    if (previous) await dlna.stop(previous).catch((err) => log.debug('停止旧会话失败', err.message));
-  }
-
-  const started = Date.now();
   try {
-    await dlna.play(device, { url: targetUrl, mime, title });
+    let created;
+    try {
+      created = await startCast(device, ctx, plan);
+    } catch (err) {
+      // 直连被电视直接拒绝（不认容器 / 地址解析不了）：立刻退回中转，别让用户再点一次
+      if (plan.mode !== CAST_MODE.SOURCE) throw err;
+      log.warn('直连被设备拒绝，改用中转重试', device.name, err.message);
+      const retry = fallbackPlan(ctx, `直连失败（${err.message}），已改用中转`);
+      created = await startCast(device, ctx, retry, {
+        fallback: { from: CAST_MODE.SOURCE, reason: retry.reason, at: new Date().toISOString() },
+      });
+    }
+    sendJson(res, 200, { ok: true, session: created, note: session.reason });
   } catch (err) {
     log.warn('发起投屏失败', device.name, err.message);
     sendJson(res, 502, { ok: false, error: `投屏失败：${err.message}` });
-    return;
   }
-
-  session = {
-    id: randomId(6),
-    deviceId: device.id,
-    deviceName: device.name,
-    deviceModel: device.model,
-    mode: useRemux ? 'remux' : 'direct',
-    seekable: !useRemux,
-    title,
-    originUrl: rawUrl,
-    targetUrl,
-    startedAt: new Date().toISOString(),
-  };
-  log.info(`投屏成功 -> ${device.name}`, `mode=${session.mode}`, `${Date.now() - started}ms`, rawUrl.slice(0, 100));
-  sendJson(res, 200, { ok: true, session });
 }
 
 async function sessionSnapshot() {
@@ -326,8 +463,23 @@ async function handleControl(req, res) {
         break;
       case 'stop':
         await dlna.stop(device);
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
         session = null;
+        castContext = null;
         break;
+      case 'fallback': {
+        // 直连在电视上表现不好时，一键改走中转（不重新选设备/地址）
+        if (!castContext) {
+          sendJson(res, 409, { ok: false, error: '缺少投屏上下文，请重新投屏' });
+          return;
+        }
+        const plan = fallbackPlan(castContext, '已手动切换到服务端中转');
+        await startCast(device, castContext, plan, {
+          fallback: { from: session.mode, reason: plan.reason, at: new Date().toISOString() },
+        });
+        break;
+      }
       case 'seek':
         if (!session.seekable) {
           sendJson(res, 400, { ok: false, error: '兼容模式下不支持拖动进度（转封装为单流）' });
@@ -441,8 +593,11 @@ const server = http.createServer(async (req, res) => {
           if (device) {
             await dlna.stop(device).catch((err) => log.debug('停止失败', err.message));
           }
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
           log.info('停止投屏', session.deviceName);
           session = null;
+          castContext = null;
         }
         sendJson(res, 200, { ok: true, session: null });
         return;

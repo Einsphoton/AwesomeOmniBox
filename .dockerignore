@@ -8,3 +8,6 @@ docs
 !README.md
 .DS_Store
 *.log
+.docker
+.npm-cache
+data-test

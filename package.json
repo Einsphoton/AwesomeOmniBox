@@ -1,8 +1,8 @@
 {
   "name": "omnibox-cast",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "OmniBox Cast —— 给 OmniBox 网页播放器加一键投屏（DLNA 电视 / 投影仪）的叠加层",
+  "description": "OmniBox Cast —— 给 OmniBox 网页播放器加一键投屏（DLNA 电视 / 投影仪），直连源站优先",
   "type": "module",
   "engines": {
     "node": ">=20"

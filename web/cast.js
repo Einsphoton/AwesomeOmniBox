@@ -4,7 +4,8 @@
  * 只做三件事：
  *   1. 在播放器右上角放一个「投屏」按钮；
  *   2. 猜出当前正在播放的真实地址（hls.js 走 MSE，video.src 是 blob:，所以要从网络请求里抓）；
- *   3. 把地址交给 7024 的投屏服务，由它转给电视，并显示遥控面板。
+ *   3. 把地址交给 7024 的投屏服务：能直连就让电视自己去源站下载，
+ *      直连不了才由服务端中转，并在遥控面板里如实显示当前链路。
  *
  * 不依赖 OmniBox 的任何内部变量，只依赖播放器的 DOM 结构，上游升级挂掉的概率很低。
  */
@@ -46,10 +47,27 @@
     UNKNOWN: '未知状态',
   };
 
+  // 电视拿到的到底是源站地址还是投屏服务地址，界面上要说清楚
+  var MODE_LABEL = {
+    source: '直连源站',
+    relay: '服务端中转',
+    remux: '兼容转封装',
+  };
+
+  var MODE_HINT = {
+    source: '电视直接从片源下载，不经过投屏服务',
+    relay: '电视从投屏服务取流，源站有防盗链时才会用到',
+    remux: '服务端把 HLS 转成 MPEG-TS，给不认 m3u8 的老电视',
+  };
+
+  var DIRECT_NOTE_TEXT =
+    '源站允许匿名访问时，电视直接去源站拉流，不经过投屏服务；' +
+    '遇到防盗链、或电视播不了这个格式，会自动改走中转。';
+
   // ---------------------------------------------------------------- 设置
 
   function loadSettings() {
-    var defaults = { bridge: '', autoPause: true, compat: true };
+    var defaults = { bridge: '', autoPause: true, compat: true, direct: true };
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (!raw) return defaults;
@@ -419,6 +437,10 @@
     nowName: null,
     nowState: null,
     nowDot: null,
+    modeRow: null,
+    modeBadge: null,
+    modeText: null,
+    switchBtn: null,
     rangeTime: null,
     timeNow: null,
     timeTotal: null,
@@ -427,6 +449,8 @@
     volRange: null,
     compatInput: null,
     autoPauseInput: null,
+    directInput: null,
+    directNote: null,
     bridgeInput: null,
     refreshBtn: null,
   };
@@ -598,7 +622,20 @@
     controls.appendChild(btnStop);
     controls.appendChild(ui.volWrap);
 
+    // 链路说明：直连源站 / 服务端中转 / 兼容转封装
+    ui.modeRow = el('div', 'obx-mode-row');
+    ui.modeBadge = el('span', 'obx-mode', '');
+    ui.modeText = el('span', 'obx-mode-text', '');
+    ui.switchBtn = el('button', 'obx-link', '改用中转');
+    ui.switchBtn.type = 'button';
+    ui.switchBtn.title = '电视直连源站不顺畅时，改由投屏服务转发';
+    ui.switchBtn.style.display = 'none';
+    ui.modeRow.appendChild(ui.modeBadge);
+    ui.modeRow.appendChild(ui.modeText);
+    ui.modeRow.appendChild(ui.switchBtn);
+
     now.appendChild(nowTop);
+    now.appendChild(ui.modeRow);
     now.appendChild(progress);
     now.appendChild(controls);
 
@@ -610,6 +647,14 @@
     var autoPauseLabel = el('label', 'obx-check');
     autoPauseLabel.appendChild(ui.autoPauseInput);
     autoPauseLabel.appendChild(document.createTextNode('投屏后暂停本机播放'));
+
+    ui.directInput = el('input');
+    ui.directInput.type = 'checkbox';
+    ui.directInput.checked = settings.direct !== false;
+    var directLabel = el('label', 'obx-check');
+    directLabel.appendChild(ui.directInput);
+    directLabel.appendChild(document.createTextNode('优先直连源站（电视自己下载，速度最快）'));
+    ui.directNote = el('div', 'obx-note', DIRECT_NOTE_TEXT);
 
     ui.compatInput = el('input');
     ui.compatInput.type = 'checkbox';
@@ -629,6 +674,8 @@
     bridgeRow.appendChild(ui.bridgeInput);
 
     settingsBox.appendChild(autoPauseLabel);
+    settingsBox.appendChild(directLabel);
+    settingsBox.appendChild(ui.directNote);
     settingsBox.appendChild(compatLabel);
     settingsBox.appendChild(ui.compatNote);
     settingsBox.appendChild(bridgeRow);
@@ -714,6 +761,23 @@
       var transport = state.session && state.session.transport;
       control(transport === 'PLAYING' ? 'pause' : 'play');
     });
+    ui.switchBtn.addEventListener('click', function () {
+      ui.switchBtn.disabled = true;
+      api('/api/control', { method: 'POST', body: { action: 'fallback' }, timeout: 15000 })
+        .then(function (data) {
+          if (data.session) {
+            state.session = data.session;
+            showNowView(state.session);
+          }
+          toast('已改用服务端中转');
+        })
+        .catch(function (err) {
+          toast(err.message, true);
+        })
+        .finally(function () {
+          ui.switchBtn.disabled = false;
+        });
+    });
     btnStop.addEventListener('click', function () {
       stopCast();
     });
@@ -738,6 +802,10 @@
 
     ui.autoPauseInput.addEventListener('change', function () {
       settings.autoPause = ui.autoPauseInput.checked;
+      saveSettings();
+    });
+    ui.directInput.addEventListener('change', function () {
+      settings.direct = ui.directInput.checked;
       saveSettings();
     });
     ui.compatInput.addEventListener('change', function () {
@@ -868,6 +936,17 @@
     ui.nowDot.classList.toggle('is-offline', session.online === false);
     ui.btnPlay.innerHTML = session.transport === 'PLAYING' ? ICONS.pause : ICONS.play;
 
+    // 链路：直连时电视直接吃源站带宽；中转/转封装是服务端在转发
+    var mode = session.mode || 'relay';
+    ui.modeBadge.className = 'obx-mode is-' + mode;
+    ui.modeBadge.textContent = MODE_LABEL[mode] || mode;
+    var note = '';
+    if (session.fallback && session.fallback.reason) note = session.fallback.reason;
+    else note = MODE_HINT[mode] || '';
+    ui.modeText.textContent = note;
+    ui.modeText.title = note;
+    ui.switchBtn.style.display = mode === 'source' ? '' : 'none';
+
     var duration = Number(session.duration) || 0;
     var position = Number(session.position) || 0;
     ui.rangeTime.max = String(duration || 0);
@@ -931,6 +1010,11 @@
       .then(function (health) {
         state.health = health;
         var canRemux = Boolean(health.capabilities && health.capabilities.remux);
+        var serverAllowsDirect = !(health.defaults && health.defaults.preferDirect === false);
+        ui.directInput.disabled = !serverAllowsDirect;
+        ui.directNote.textContent = serverAllowsDirect
+          ? DIRECT_NOTE_TEXT
+          : '服务端已关闭直连（CAST_PREFER_DIRECT=0），所有投屏都会走中转';
         ui.compatInput.disabled = !canRemux;
         ui.compatInput.parentElement.title = '';
         ui.compatNote.textContent = canRemux
@@ -1008,8 +1092,10 @@
       toast('没识别到正在播放的视频地址，先播放几秒再点投屏', true);
       return;
     }
-    var compat = Boolean(settings.compat && state.health && state.health.capabilities && state.health.capabilities.remux);
-    var mode = compat ? 'auto' : 'direct';
+    var canRemux = Boolean(state.health && state.health.capabilities && state.health.capabilities.remux);
+    var allowRemux = Boolean(settings.compat && canRemux);
+    var serverAllowsDirect = !(state.health && state.health.defaults && state.health.defaults.preferDirect === false);
+    var preferDirect = settings.direct !== false && serverAllowsDirect;
 
     state.busyDeviceId = device.id;
     renderDevices();
@@ -1023,7 +1109,10 @@
         url: source.url,
         headers: source.headers,
         title: document.title || 'OmniBox',
-        mode: mode,
+        // 统一交给服务端决策：能直连就直连，不行才中转/转封装
+        mode: 'auto',
+        preferDirect: preferDirect,
+        allowRemux: allowRemux,
       },
     })
       .then(function (data) {
@@ -1032,7 +1121,16 @@
         if (settings.autoPause) localPause();
         showNowView(state.session);
         startPolling();
-        toast('已投屏到「' + device.name + '」');
+        var mode = data.session && data.session.mode;
+        if (data.session && data.session.fallback && data.session.fallback.reason) {
+          toast(data.session.fallback.reason, true, 5200);
+        } else if (mode === 'source') {
+          toast('已直连投屏到「' + device.name + '」，电视自己下载');
+        } else if (mode === 'remux') {
+          toast('已投屏到「' + device.name + '」（兼容转封装）');
+        } else {
+          toast('已投屏到「' + device.name + '」（服务端中转）');
+        }
       })
       .catch(function (err) {
         state.busyDeviceId = '';
@@ -1089,8 +1187,18 @@
             refreshDevices(false);
             return;
           }
+          var previousMode = state.session && state.session.mode;
           state.session = data.session;
           if (state.open) showNowView(state.session);
+          // 服务端自动从直连退到中转时，别让用户以为还是直连
+          if (
+            previousMode === 'source' &&
+            state.session.mode !== 'source' &&
+            state.session.fallback &&
+            state.session.fallback.reason
+          ) {
+            toast(state.session.fallback.reason, true, 5200);
+          }
         })
         .catch(function () {
           /* 网络抖动不打断 */

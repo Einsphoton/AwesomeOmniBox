@@ -21,8 +21,8 @@ ENV CAST_PORT=${CAST_PORT} \
     NODE_ENV=production
 
 LABEL org.opencontainers.image.title="omnibox-cast" \
-      org.opencontainers.image.description="OmniBox + 一键投屏（DLNA 电视 / 投影仪）" \
-      org.opencontainers.image.version="1.2.0" \
+      org.opencontainers.image.description="OmniBox + 一键投屏（DLNA 电视 / 投影仪），电视直连源站优先" \
+      org.opencontainers.image.version="1.3.0" \
       org.opencontainers.image.licenses="MIT"
 
 COPY package.json /opt/cast/package.json

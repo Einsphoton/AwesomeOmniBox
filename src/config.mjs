@@ -9,6 +9,10 @@
  *   CAST_SEED_DEVICES    手动指定设备描述地址（逗号分隔），SSDP 搜不到时兜底
  *   CAST_USER_AGENT      中转拉流时使用的 UA
  *   CAST_REFERER         中转拉流时使用的 Referer（不填则用源站根域）
+ *   CAST_PREFER_DIRECT   1/0，优先让电视直连源站（默认 1，速度最快）
+ *   CAST_AUTO_FALLBACK   1/0，直连没开播时自动退回中转（默认 1）
+ *   CAST_PROBE_TIMEOUT   直连探测超时（毫秒，默认 4500）
+ *   CAST_TV_UA           探测直连时伪装成电视的 UA
  *   CAST_REMUX           1/0，是否启用 ffmpeg 兼容模式（默认自动探测 ffmpeg）
  *   CAST_FFMPEG          ffmpeg 可执行文件路径
  *   CAST_DEBUG           1 时开启 debug 日志
@@ -25,7 +29,7 @@ const int = (v, dflt) => {
 };
 
 export const config = {
-  version: '1.2.0',
+  version: '1.3.0',
 
   /** 投屏服务端口 */
   port: int(process.env.CAST_PORT, 7024),
@@ -44,6 +48,31 @@ export const config = {
     process.env.CAST_USER_AGENT ||
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
   referer: (process.env.CAST_REFERER || '').trim(),
+
+  /**
+   * 投屏策略：默认让电视直连源站，服务端只下发地址、不转发流量。
+   * 源站防盗链/回环地址等直连不了的情况，会自动退回中转。
+   */
+  preferDirect: bool(process.env.CAST_PREFER_DIRECT, true),
+  /** 直连投出去但电视迟迟没开播时，自动改走中转 */
+  autoFallback: bool(process.env.CAST_AUTO_FALLBACK, true),
+  /** 第一次检查的等待时间（毫秒），之后每次再等这么久 */
+  fallbackDelay: int(process.env.CAST_FALLBACK_DELAY, 8000),
+  /** 最多检查几次不播就退回中转 */
+  fallbackChecks: int(process.env.CAST_FALLBACK_CHECKS, 2),
+
+  /** 直连探测：超时与结果缓存（毫秒） */
+  probeTimeout: int(process.env.CAST_PROBE_TIMEOUT, 4500),
+  probeCache: int(process.env.CAST_PROBE_CACHE, 120_000),
+  /**
+   * 127.0.0.1 / localhost 这类地址电视访问不到，探测时直接判定不能直连。
+   * 只有本机联调/自动化测试才需要关掉（CAST_PROBE_LOOPBACK=0）。
+   */
+  probeLoopback: bool(process.env.CAST_PROBE_LOOPBACK, true),
+  /** 探测直连时用的 UA —— 假装是电视，才问得出电视的真实待遇 */
+  tvUserAgent:
+    process.env.CAST_TV_UA ||
+    'Mozilla/5.0 (Linux; Android 9; BRAVIA 4K GB) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.198 Safari/537.36',
 
   /** 是否启用 SSDP 组播搜索（false 时只用 CAST_SEED_DEVICES） */
   ssdpEnabled: bool(process.env.CAST_SSDP, true),
