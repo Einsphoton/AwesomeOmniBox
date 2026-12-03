@@ -1,6 +1,6 @@
 {
   "name": "omnibox-cast",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "OmniBox Cast —— 给 OmniBox 网页播放器加一键投屏（DLNA 电视 / 投影仪），直连源站优先",
   "type": "module",
@@ -11,7 +11,8 @@
     "start": "node src/server.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ui": "node test/ui/capture.mjs",
-    "lint": "node --check src/server.mjs"
+    "lint": "node --check src/server.mjs",
+    "build:patch": "node scripts/build-patch.mjs"
   },
   "license": "MIT",
   "devDependencies": {

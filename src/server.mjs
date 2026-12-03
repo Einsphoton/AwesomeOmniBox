@@ -7,7 +7,7 @@
  */
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { config } from './config.mjs';
 import { log as rootLog } from './log.mjs';
 import { randomId, readJsonBody, sendJson, pathHint, sleep } from './util.mjs';
@@ -19,7 +19,9 @@ import { Remuxer } from './remux.mjs';
 import { SourceProbe } from './source-probe.mjs';
 import { planCast, CAST_MODE, CAST_MODE_HINT, modeLabel } from './cast-plan.mjs';
 
-const WEB_DIR = new URL('../web/', import.meta.url);
+const WEB_DIR = config.webDir
+  ? pathToFileURL(`${config.webDir.replace(/[\\/]+$/, '')}/`)
+  : new URL('../web/', import.meta.url);
 const log = rootLog.child('[server]');
 
 /** 当前投屏会话（同一时间只保留一个） */

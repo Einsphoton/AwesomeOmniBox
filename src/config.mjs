@@ -29,7 +29,7 @@ const int = (v, dflt) => {
 };
 
 export const config = {
-  version: '1.3.0',
+  version: '1.3.1',
 
   /** 投屏服务端口 */
   port: int(process.env.CAST_PORT, 7024),
@@ -39,6 +39,9 @@ export const config = {
 
   /** 中转签名密钥 */
   secret: process.env.CAST_SECRET || '',
+
+  /** 前端静态文件目录（默认用仓库里的 web/；补丁模式下由 boot 指向补丁目录） */
+  webDir: (process.env.CAST_WEB_DIR || '').trim(),
 
   /** 中转链接有效期（秒） */
   tokenTtl: int(process.env.CAST_TOKEN_TTL, 12 * 3600),

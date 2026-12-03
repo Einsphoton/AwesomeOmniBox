@@ -125,7 +125,7 @@ docker run -d \
 | `latest` | `main` 最新构建 |
 | `main` | `main` 分支最新构建 |
 | `sha-xxxxxxx` | 每个提交的不可变镜像 |
-| `v1.3.0` 等 | 打 `v*` tag 时的版本镜像 |
+| `v1.3.1` 等 | 打 `v*` tag 时的版本镜像 |
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
@@ -209,6 +209,40 @@ services:
 > 数据目录写**绝对路径**（绿联的「存放路径」不会自动映射成相对路径）。如果 GHCR 包还是私有的，先在「Docker → 镜像仓库 → 添加」里登记 `ghcr.io`，用户名填 GitHub 用户名，密码填有 `read:packages` 权限的 Personal Access Token；公开后就不用登录了。
 
 装完访问 `http://NAS地址:7023`。群晖「Container Manager → 项目 → 新增」、威联通「Container Station → 应用程序 → 创建」的填法一致，只需要把数据目录换成各自的路径（群晖 `/volume1/docker/...`、威联通 `/share/Container/...`）。
+
+### 方式四：给已装好的原生 OmniBox 打补丁（不换镜像）
+
+如果你 NAS 上已经在跑官方 `lampon/omnibox` 镜像，不想换镜像、也不想重新拉 1.9GB，可以用补丁包：
+把投屏服务放进容器，启动时自动给页面注入按钮，OmniBox 本体一个字节都不改。
+
+```bash
+npm run build:patch
+# 产出 dist/omnibox-cast-patch-<版本>.tar.gz（约 50KB）
+```
+
+把解压后的目录放到 NAS（如 `/volume1/docker/omnibox-cast-patch`），在原来的 compose 里加挂载和 entrypoint：
+
+```yaml
+services:
+  omnibox:
+    image: lampon/omnibox:v3.2.1-beta.1   # 你原来的版本
+    container_name: omnibox
+    restart: unless-stopped
+    ports:
+      - "7023:7023"
+      - "7024:7024"                        # 新增：投屏服务
+    volumes:
+      - /volume1/docker/omnibox:/app/data
+      - /volume1/docker/omnibox-cast-patch:/opt/cast-patch:ro
+    entrypoint: ["node", "/opt/cast-patch/boot.mjs"]
+    environment:
+      TZ: Asia/Shanghai
+      CAST_PREFER_DIRECT: "1"
+      CAST_AUTO_FALLBACK: "1"
+```
+
+启动日志出现 `[cast-patch] 已注入投屏 loader` 和 `投屏服务已就绪` 即成功；页面右上角会出现「投屏」。
+补丁目录里的 `README.md` 有完整说明（原理、验证、卸载、只读根文件系统注意事项）。
 
 ### 端口说明
 
