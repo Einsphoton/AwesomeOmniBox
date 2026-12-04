@@ -167,7 +167,7 @@ docker run -d \
 | `latest` | `main` 最新构建 |
 | `main` | `main` 分支最新构建 |
 | `sha-xxxxxxx` | 每个提交的不可变镜像 |
-| `v1.3.3` 等 | 打 `v*` tag 时的版本镜像 |
+| `v1.3.4` 等 | 打 `v*` tag 时的版本镜像 |
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
@@ -411,11 +411,32 @@ environment:
 | `CAST_SSDP_INTERFACE` | — | 多网卡时指定组播出口，如 `192.168.1.10` |
 | `CAST_SSDP_ALL` | `0` | 额外发 `ssdp:all`，能多发现一些设备 |
 | `CAST_SEED_SPIDERS` | `1` | 启动时注入内置爬虫源 |
+| `SITE_API` | 内置默认 | 采集站接口（电影天堂用），如 `http://caiji.dyttzyapi.com/api.php/provide/vod` |
+| `SITE_TIMEOUT_MS` | `5000` | 采集站请求预算（毫秒）；NAS 网络慢可调大到 `10000` |
 | `CAST_LOG_LEVEL` | `info` | `debug` 能看到每次中转的细节 |
 
 ---
 
 ## 常见问题
+
+**电影天堂 / 采集站提示「请求超时」**
+
+先在 NAS 上确认是「脚本请求太重」还是「NAS 到采集站网络不通」：
+
+```bash
+docker exec -it omnibox curl -m 15 -o /dev/null \
+  -w 'dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s http=%{http_code}\n' \
+  'https://caiji.dyttzyapi.com/api.php/provide/vod?ac=list'
+```
+
+| 结果 | 处理 |
+| --- | --- |
+| `http=200` 且 `total` < 3s | 网络正常，重启容器让新脚本生效 |
+| `total` 3～10s | 网络慢：加环境变量 `SITE_TIMEOUT_MS=10000`，重启 |
+| DNS 卡住 / 解析失败 | 给容器加 `dns: [223.5.5.5, 119.29.29.29]` |
+| 完全不通 | 换 `SITE_API`（先试 `http://` 版本，部分网络 HTTPS 不通）、或换一个能访问的采集站 |
+
+> 脚本默认先取 20 条 `videolist`（有封面），超时后自动降级到 `ac=list`（无封面但不报错），首页结果缓存 60 秒。
 
 **点投屏后电视没反应 / 一直缓冲**
 

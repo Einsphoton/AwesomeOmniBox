@@ -1,8 +1,8 @@
 // @name 电影天堂
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.0.6-cast.1
-// @note 首页改为 20 条 + 请求预算 + 轻量列表兜底 + 60s 缓存，避免 home 请求超时
+// @version 1.0.6-cast.2
+// @note 首页 20 条 + 可配置超时（SITE_TIMEOUT_MS）+ 轻量列表兜底 + 60s 缓存
 // @builtin omnibox-cast
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/电影天堂.js
 const OmniBox = require("omnibox_sdk");
@@ -247,10 +247,18 @@ function parseCategoryFilterParams(params = {}) {
     return result;
 }
 
-// 首页请求预算：videolist 100 条在冷缓存下要 5~7 秒，容易撞上 OmniBox 的执行超时
+// 首页请求预算：可用 SITE_TIMEOUT_MS 调整（NAS 网络慢就调大，默认 5 秒）
 const HOME_PAGE_SIZE = 20;
-const HOME_TIMEOUT_MS = 3000;
 const HOME_CACHE_TTL_MS = 60 * 1000;
+
+function envInt(name, fallback) {
+    const n = parseInt(process.env[name] || "", 10);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+// 采集站整体超时；首页 videolist 用完整预算，兜底 list 用一半，避免总时长翻倍
+const SITE_TIMEOUT_MS = envInt("SITE_TIMEOUT_MS", 5000);
+const HOME_LIST_TIMEOUT_MS = Math.max(2000, Math.floor(SITE_TIMEOUT_MS / 2));
 let homeCache = { at: 0, data: null };
 
 /** 给一个 promise 加时间预算；超时后不再等待（原请求自行结束，挂 catch 避免未处理拒绝） */
@@ -791,7 +799,7 @@ async function home(params) {
                 pagesize: HOME_PAGE_SIZE,
                 limit: HOME_PAGE_SIZE,
             }),
-            HOME_TIMEOUT_MS,
+            SITE_TIMEOUT_MS,
             "首页 videolist"
         );
         videos = formatVideos(response.list || []);
@@ -801,7 +809,7 @@ async function home(params) {
         try {
             const light = await withBudget(
                 requestSiteAPI({ ac: "list", pg: "1", pagesize: HOME_PAGE_SIZE }),
-                HOME_TIMEOUT_MS,
+                HOME_LIST_TIMEOUT_MS,
                 "首页 list"
             );
             videos = formatVideos(light.list || []);

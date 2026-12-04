@@ -24,7 +24,7 @@ services:
       - |
         set -e
         rm -rf /patch/*
-        wget -q -O /tmp/p.tgz https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@v1.3.3/patch/omnibox-cast-patch.tar.gz \
+        wget -q -O /tmp/p.tgz https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@v1.3.4/patch/omnibox-cast-patch.tar.gz \
           || wget -q -O /tmp/p.tgz https://raw.githubusercontent.com/Einsphoton/AwesomeOmniBox/v1.3.2/patch/omnibox-cast-patch.tar.gz
         tar -xzf /tmp/p.tgz -C /patch --strip-components=1
         test -f /patch/boot.mjs
