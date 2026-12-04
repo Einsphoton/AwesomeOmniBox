@@ -11,3 +11,7 @@ coverage/
 
 # 打包产物
 dist/
+
+# 本地 Android 构建工具链（JDK / SDK / Gradle，不提交）
+.toolchain
+.toolchain/

@@ -11,6 +11,7 @@
  */
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = new URL('../', import.meta.url);
@@ -59,8 +60,19 @@ await writeFile(`${dir}/docker-compose.yml`, compose, 'utf8');
 
 execFileSync('tar', ['-czf', `${name}.tar.gz`, name], { cwd: OUT });
 
-const { size } = await import('node:fs/promises').then((fs) => fs.stat(`${OUT}${name}.tar.gz`));
-console.log(`✅ 补丁包：${OUT}${name}.tar.gz（${(Number(size) / 1024).toFixed(0)} KB）`);
+const tarPath = `${OUT}${name}.tar.gz`;
+const buf = await readFile(tarPath);
+const sha256 = createHash('sha256').update(buf).digest('hex');
+
+// 稳定文件名，供 install.sh / docker-compose.oneclick.yml 直接下载
+const stableDir = fileURLToPath(new URL('patch/', ROOT));
+await mkdir(stableDir, { recursive: true });
+await writeFile(`${stableDir}omnibox-cast-patch.tar.gz`, buf);
+await writeFile(`${stableDir}omnibox-cast-patch.tar.gz.sha256`, `${sha256}  omnibox-cast-patch.tar.gz\n`);
+
+const { size } = await import('node:fs/promises').then((fs) => fs.stat(tarPath));
+console.log(`✅ 补丁包：${tarPath}（${(Number(size) / 1024).toFixed(0)} KB）`);
+console.log(`   稳定副本：patch/omnibox-cast-patch.tar.gz  sha256=${sha256.slice(0, 16)}…`);
 console.log(`   解压后挂载：-v /你的路径/${name}:/opt/cast-patch:ro`);
 console.log(`   entrypoint：["node", "/opt/cast-patch/boot.mjs"]`);
 console.log(`   上游镜像：${baseImage}`);

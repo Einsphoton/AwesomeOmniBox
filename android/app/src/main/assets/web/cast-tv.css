@@ -1,0 +1,165 @@
+/*
+ * Android TV / 大屏补充样式：拼在 web/cast.css 后面一起由 /cast.css 提供。
+ * 只在宽屏（≥ 1000 CSS px）生效；手机不受影响。
+ */
+
+@media (min-width: 900px) {
+    .obx-fab:focus,
+    .obx-iconbtn:focus,
+    .obx-device:focus,
+    .obx-ctrl:focus,
+    .obx-link:focus,
+    .obx-manual-btn:focus,
+    .obx-input:focus,
+    .obx-range:focus {
+        outline: 3px solid #52c7ff;
+        outline-offset: 2px;
+    }
+
+    .obx-fab {
+        height: 48px;
+        padding: 0 20px;
+        font-size: 17px;
+        border-radius: 999px;
+        top: 18px;
+        right: 20px;
+        gap: 9px;
+    }
+
+    .obx-fab svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    .obx-panel {
+        width: 540px;
+        max-height: 78vh;
+        top: 82px;
+        right: 20px;
+        border-radius: 18px;
+    }
+
+    .obx-head {
+        padding: 16px 20px;
+    }
+
+    .obx-title {
+        font-size: 19px;
+    }
+
+    .obx-iconbtn {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+    }
+
+    .obx-iconbtn svg {
+        width: 21px;
+        height: 21px;
+    }
+
+    .obx-body {
+        padding: 14px 18px 18px;
+    }
+
+    .obx-hint {
+        font-size: 15px;
+    }
+
+    .obx-device {
+        padding: 15px 16px;
+        gap: 14px;
+        border-radius: 13px;
+    }
+
+    .obx-device-name {
+        font-size: 17px;
+    }
+
+    .obx-device-sub {
+        font-size: 14px;
+    }
+
+    .obx-badge {
+        font-size: 12px;
+        padding: 3px 9px;
+    }
+
+    .obx-device-icon svg {
+        width: 26px;
+        height: 26px;
+    }
+
+    .obx-now-name {
+        font-size: 17px;
+    }
+
+    .obx-state {
+        font-size: 13px;
+    }
+
+    .obx-mode {
+        font-size: 12px;
+    }
+
+    .obx-mode-text {
+        font-size: 13px;
+    }
+
+    .obx-link {
+        font-size: 13px;
+    }
+
+    .obx-progress {
+        font-size: 14px;
+        gap: 12px;
+    }
+
+    .obx-ctrl {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+    }
+
+    .obx-ctrl svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    .obx-range {
+        height: 26px;
+    }
+
+    .obx-manual-label {
+        font-size: 13px;
+    }
+
+    .obx-input {
+        font-size: 15px;
+        padding: 11px 13px;
+    }
+
+    .obx-manual-btn {
+        height: 40px;
+        padding: 0 16px;
+        font-size: 15px;
+    }
+
+    .obx-check {
+        font-size: 14px;
+    }
+
+    .obx-note {
+        font-size: 12.5px;
+    }
+
+    .obx-toast {
+        font-size: 15px;
+        max-width: 440px;
+        padding: 13px 16px;
+    }
+
+    .obx-empty {
+        font-size: 14px;
+    }
+}

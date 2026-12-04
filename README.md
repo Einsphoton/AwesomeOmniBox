@@ -19,6 +19,21 @@
 
 ---
 
+## Android App（手机 / Android TV）
+
+同一份投屏能力也打包成了 Android App：WebView 里打开 OmniBox，播放页右上角「投屏」，
+设备发现 / 直连 / 中转全部在手机或电视盒子本地完成，**不需要 Docker 里的 7024 服务**。
+
+- **一个 APK** 同时适配手机和 Android TV（Leanback 入口 + 遥控器虚拟指针）
+- 最低 **Android 7.0（API 24）**，纯 JVM、无原生库、约 0.9 MB
+- 与 Docker 版共用 `web/cast.js`，直连 / 中转 / 自动回退行为一致
+- 内置 OmniBox 服务器自动发现、前台服务保活、通知栏停止投屏
+- 不含 ffmpeg，故不支持「兼容转封装」
+
+构建、安装与兼容性说明见 [android/README.md](android/README.md)，APK 产物在 `dist/android/`。
+
+---
+
 ## 投屏链路：直连优先，中转兜底
 
 投屏时电视到底从哪里拿视频，决定了速度上限。本项目默认走**直连**：
@@ -142,7 +157,38 @@ docker run -d \
 
 ## 快速开始
 
-### 方式一：docker compose（推荐）
+### 方式一：一键脚本（推荐，NAS 上 SSH 一行）
+
+在 NAS 上开启 SSH 后直接执行（国内 CDN，脚本 50KB）：
+
+```bash
+curl -fsSL https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/install.sh \
+  | sudo sh -s -- --up
+```
+
+脚本会自动完成：
+
+1. 检查 Docker / Compose；
+2. 拉取 `lampon/omnibox` 镜像——**国内源优先**（`docker.1ms.run` → `dockerproxy.net` → DaoCloud → 官方），本地已有就跳过，并校验 digest；
+3. 下载 50KB 补丁包（jsDelivr → GitHub 双源）并校验 sha256；
+4. 生成 `docker-compose.yml`，数据目录、端口、直连优先全配好；
+5. `--up` 直接部署并等待 `/health` 就绪。
+
+常用参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--dir DIR` | 安装目录（默认 `/volume1/docker/omnibox-cast` 或 `./omnibox-cast`） |
+| `--data DIR` | 数据目录（默认 `$DIR/data`；已有 OmniBox 数据就指向它） |
+| `--port N` | 网页端口（默认 7023；投屏端口固定 7024） |
+| `--no-pull` | 跳过拉取（本地已有镜像） |
+| `--offline FILE` | 从 `docker save` 的 tar.gz 导入镜像（全程不联网） |
+| `--up` | 生成后立即启动 |
+| `--force` | 端口被占用时也继续 |
+
+> 不用 SSH 也可以：把 [docker-compose.oneclick.yml](docker-compose.oneclick.yml) 整个粘进绿联「项目 → 创建」，它会先用一个 alpine 容器下载补丁，再启动 OmniBox（见方式四）。
+
+### 方式二：docker compose（源码构建 / 自定义）
 
 ```bash
 git clone https://github.com/Einsphoton/AwesomeOmniBox.git
@@ -159,7 +205,7 @@ docker compose up -d --build
 
 打开 `http://NAS地址:7023`，进任意影片播放页，点右上角「投屏」。
 
-### 方式二：docker run
+### 方式三：docker run
 
 ```bash
 docker build -t omnibox-cast .
@@ -174,7 +220,7 @@ docker run -d \
   omnibox-cast
 ```
 
-### 方式三：NAS 的 Docker 项目（绿联 / 群晖 / 威联通）
+### 方式四：NAS 的 Docker 项目（绿联 / 群晖 / 威联通）
 
 NAS 上不用克隆仓库，直接用现成镜像。仓库里放了一份纯 pull 的 compose：[docker-compose.pull.yml](docker-compose.pull.yml)。
 
@@ -210,7 +256,9 @@ services:
 
 装完访问 `http://NAS地址:7023`。群晖「Container Manager → 项目 → 新增」、威联通「Container Station → 应用程序 → 创建」的填法一致，只需要把数据目录换成各自的路径（群晖 `/volume1/docker/...`、威联通 `/share/Container/...`）。
 
-### 方式四：给已装好的原生 OmniBox 打补丁（不换镜像）
+> 不想手工粘贴？直接把这个文件整个复制进去即可：[docker-compose.oneclick.yml](docker-compose.oneclick.yml)。它会先用一个 8MB 的 alpine 容器下载 50KB 补丁（国内 CDN 优先），再启动 OmniBox，全程不需要 SSH。
+
+### 方式五：给已装好的原生 OmniBox 打补丁（不换镜像）
 
 如果你 NAS 上已经在跑官方 `lampon/omnibox` 镜像，不想换镜像、也不想重新拉 1.9GB，可以用补丁包：
 把投屏服务放进容器，启动时自动给页面注入按钮，OmniBox 本体一个字节都不改。

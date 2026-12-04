@@ -1,0 +1,64 @@
+# 纯 compose 一键安装：不用 SSH 脚本，适合绿联 / 群晖 / 威联通「项目 → 创建」直接粘贴。
+#
+#   docker compose -f docker-compose.oneclick.yml up -d
+#
+# 原理：
+#   1. patch-fetch：用 alpine 下载 50KB 补丁包（国内 CDN 优先），解压到共享卷；
+#   2. omnibox：等补丁就位后启动，boot.mjs 会给页面注入投屏按钮，OmniBox 本体不变。
+#
+# 注意：
+#   - 7024 必须映射到宿主机 7024（前端写死），只给局域网用；
+#   - 数据在 ./data，已有 OmniBox 数据就把它指向你的旧数据目录；
+#   - 补丁更新后：docker compose -f docker-compose.oneclick.yml up -d --force-recreate patch-fetch
+services:
+  patch-fetch:
+    # 国内直连 Docker Hub 慢，用镜像站；能直连可换回 alpine:3.20
+    image: docker.1ms.run/library/alpine:3.20
+    container_name: omnibox-patch-fetch
+    restart: "no"
+    volumes:
+      - patch:/patch
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        rm -rf /patch/*
+        wget -q -O /tmp/p.tgz https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/patch/omnibox-cast-patch.tar.gz \
+          || wget -q -O /tmp/p.tgz https://raw.githubusercontent.com/Einsphoton/AwesomeOmniBox/main/patch/omnibox-cast-patch.tar.gz
+        tar -xzf /tmp/p.tgz -C /patch --strip-components=1
+        test -f /patch/boot.mjs
+        echo "[patch-fetch] 补丁就位：$(ls /patch | tr '\n' ' ')"
+
+  omnibox:
+    # 镜像站地址；能直连可换回 lampon/omnibox:v3.2.1-beta.1
+    image: docker.1ms.run/lampon/omnibox:v3.2.1-beta.1
+    container_name: omnibox
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - patch-fetch
+    ports:
+      - "7023:7023"
+      - "7024:7024"
+    environment:
+      TZ: Asia/Shanghai
+      # 电视直连源站，服务端不转发流量
+      CAST_PREFER_DIRECT: "1"
+      # 直连没开播时自动退回中转
+      CAST_AUTO_FALLBACK: "1"
+      # 多网卡 / 反代时锁死对外地址：
+      # CAST_PUBLIC_BASE: http://192.168.1.10:7024
+    volumes:
+      - ./data:/app/data
+      - patch:/opt/cast-patch:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        timeout 90 sh -c 'until [ -f /opt/cast-patch/boot.mjs ]; do sleep 1; done' \
+          || { echo "补丁没下载成功，检查 omnibox-patch-fetch 的日志" >&2; exit 1; }
+        exec node /opt/cast-patch/boot.mjs
+
+volumes:
+  patch:

@@ -6,7 +6,10 @@
 
 .obx-root {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 2147483000;
   pointer-events: none;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -78,9 +81,11 @@
   position: absolute;
   top: 54px;
   right: 12px;
-  width: 320px;
+  width: 360px;
   max-width: calc(100% - 24px);
+  max-height: 72vh;
   max-height: min(72vh, 560px);
+  /* 老 WebView 没有 min()，上面一行是兜底 */
   display: none;
   flex-direction: column;
   border-radius: 14px;
@@ -503,10 +508,15 @@
 
 .obx-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.5);
+}
+
+.obx-field .obx-input {
+  flex-basis: 100%;
 }
 
 .obx-input {
@@ -615,4 +625,19 @@
 .obx-manual-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+
+/* 触摸设备（手机）不显示键盘焦点框；电视/桌面仍保留 */
+@media (max-width: 999px) {
+  .obx-fab:focus,
+  .obx-iconbtn:focus,
+  .obx-device:focus,
+  .obx-ctrl:focus,
+  .obx-link:focus,
+  .obx-manual-btn:focus,
+  .obx-input:focus,
+  .obx-range:focus {
+    outline: none;
+  }
 }

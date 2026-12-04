@@ -15,6 +15,25 @@
   if (window.__omniboxCastLoaded) return;
   window.__omniboxCastLoaded = true;
 
+  // 老 WebView（Android 7 的 Chromium 51）没有 Promise.prototype.finally
+  if (!Promise.prototype.finally) {
+    Promise.prototype.finally = function (callback) {
+      var P = this.constructor;
+      return this.then(
+        function (value) {
+          return P.resolve(callback()).then(function () {
+            return value;
+          });
+        },
+        function (reason) {
+          return P.resolve(callback()).then(function () {
+            throw reason;
+          });
+        }
+      );
+    };
+  }
+
   var BOOT = window.OMNIBOX_CAST || {};
   var DEFAULT_PORT = BOOT.port || 7024;
   var STORE_KEY = 'omnibox.cast.settings.v1';
@@ -382,15 +401,17 @@
 
   function api(path, options) {
     options = options || {};
-    var controller = new AbortController();
+    // Android 7 的 WebView 没有 AbortController；没有时降级为「不取消，只等超时」
+    var hasAbort = typeof AbortController === 'function';
+    var controller = hasAbort ? new AbortController() : null;
     var timer = setTimeout(function () {
-      controller.abort();
+      if (controller) controller.abort();
     }, options.timeout || 8000);
     var init = {
       method: options.method || 'GET',
-      signal: controller.signal,
       cache: 'no-store',
     };
+    if (controller) init.signal = controller.signal;
     if (options.body) {
       init.headers = { 'content-type': 'application/json' };
       init.body = JSON.stringify(options.body);
@@ -487,8 +508,12 @@
       function () {
         ui.toast.classList.remove('is-show');
       },
-      ms || (isError ? 4200 : 2400),
+      ms || (isError ? 4200 : 2400)
     );
+  }
+
+  function pad2(value) {
+    return value < 10 ? '0' + value : String(value);
   }
 
   function formatTime(seconds) {
@@ -496,8 +521,8 @@
     var h = Math.floor(total / 3600);
     var m = Math.floor((total % 3600) / 60);
     var s = total % 60;
-    var mm = String(m).padStart(2, '0');
-    var ss = String(s).padStart(2, '0');
+    var mm = pad2(m);
+    var ss = pad2(s);
     return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss;
   }
 
@@ -512,7 +537,7 @@
     ui.fab = el(
       'button',
       'obx-fab',
-      ICONS.cast + '<span class="obx-fab-text">投屏</span>',
+      ICONS.cast + '<span class="obx-fab-text">投屏</span>'
     );
     ui.fab.type = 'button';
     ui.fab.title = '投屏到电视 / 投影仪';
@@ -520,6 +545,8 @@
       event.stopPropagation();
       event.preventDefault();
       togglePanel();
+      // 触摸/遥控器点击后不保留焦点框，电视端按 MENU 打开面板即可
+      if (ui.fab.blur) ui.fab.blur();
     }
     ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(function (type, index) {
       // click 只挂一次，pointer 类事件用来挡住播放器的点按手势
@@ -536,7 +563,7 @@
         '<button class="obx-iconbtn obx-refresh" type="button" title="重新搜索设备"></button>' +
         '<button class="obx-iconbtn obx-close" type="button" title="关闭"></button>' +
         '</div>' +
-        '<div class="obx-body"></div>',
+        '<div class="obx-body"></div>'
     );
     ui.refreshBtn = ui.panel.querySelector('.obx-refresh');
     ui.refreshBtn.innerHTML = ICONS.refresh;
@@ -553,7 +580,7 @@
       'div',
       'obx-empty',
       '没有找到支持 DLNA 的设备。<br />请确认电视和手机/电脑在同一个局域网，' +
-        '并打开了电视的「多屏互动 / DLNA / 投屏」开关。',
+        '并打开了电视的「多屏互动 / DLNA / 投屏」开关。'
     );
     ui.emptyEl.style.display = 'none';
     ui.viewList.appendChild(ui.hintEl);
@@ -705,7 +732,7 @@
         function (event) {
           event.stopPropagation();
         },
-        false,
+        false
       );
     });
 
@@ -828,7 +855,7 @@
           closePanel();
         }
       },
-      true,
+      true
     );
 
     document.addEventListener('fullscreenchange', function () {
@@ -840,7 +867,7 @@
 
   function fallbackCss() {
     return (
-      '.obx-root{position:absolute;inset:0;z-index:2147483000;pointer-events:none;' +
+      '.obx-root{position:absolute;top:0;right:0;bottom:0;left:0;z-index:2147483000;pointer-events:none;' +
       'font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#fff}' +
       '.obx-fab{position:absolute;top:12px;right:12px;display:inline-flex;align-items:center;gap:6px;height:34px;' +
       'padding:0 12px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(16,18,22,.75);' +
@@ -985,7 +1012,17 @@
     // 页面刷新后前端状态会清空，但服务端会话还在；拉一次把遥控界面接回来
     api('/api/session', { timeout: 5000 })
       .then(function (data) {
-        if (!state.open || !data.session || state.busyDeviceId) return;
+        if (!state.open || state.busyDeviceId) return;
+        if (!data.session) {
+          // 服务端会话已经没了（电视上停止、通知栏停止、App 重启），别展示陈旧状态
+          if (state.session) {
+            state.session = null;
+            stopPolling();
+            showListView();
+            refreshDevices(false);
+          }
+          return;
+        }
         state.session = data.session;
         showNowView(state.session);
         startPolling();
@@ -1226,7 +1263,7 @@
 
     var host = document.createElement('div');
     host.className = 'obx-cast-host';
-    host.style.cssText = 'position:absolute;inset:0;z-index:2147483000;pointer-events:none;';
+    host.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;z-index:2147483000;pointer-events:none;';
     // 有 Shadow DOM 就隔离样式；没有（极老内核）就退化成普通节点，样式会外泄但不影响功能
     var shadowRoot = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
 
@@ -1279,7 +1316,7 @@
         var perf = fromPerformance();
         if (perf) recordMedia(perf, {});
       },
-      true,
+      true
     );
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
