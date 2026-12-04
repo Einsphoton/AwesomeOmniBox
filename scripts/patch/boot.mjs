@@ -96,6 +96,32 @@ async function patchIndex(version) {
   return true;
 }
 
+/**
+ * 爬虫注入：内置源（补丁目录 spiders/）+ 用户自定义源（/app/data/cast-spiders）。
+ * 放后台跑，等上游把 SQLite 表建好；失败只影响源数量，不影响看片。
+ */
+function seedSpiders() {
+  const disabled = /^(0|false|no|off)$/i.test(String(process.env.CAST_SEED_SPIDERS || '1').trim());
+  if (disabled) {
+    log('爬虫注入已禁用（CAST_SEED_SPIDERS=0）');
+    return;
+  }
+  const env = {
+    ...process.env,
+    // 补丁目录里自带的内置脚本
+    CAST_SPIDERS: process.env.CAST_SPIDERS || `${HERE}spiders`,
+    // 用户自己的脚本目录，默认 /app/data/cast-spiders
+    OMNIBOX_DATA: process.env.OMNIBOX_DATA || `${APP}/data`,
+  };
+  try {
+    const child = spawn('python3', [`${HERE}scripts/seed-spiders.py`], { stdio: 'inherit', env });
+    child.on('error', (err) => log('爬虫注入启动失败：', err.message));
+    child.on('exit', (code) => log(`爬虫注入${code === 0 ? '完成' : `退出码 ${code}`}`));
+  } catch (err) {
+    log('爬虫注入异常：', err.message);
+  }
+}
+
 /** 启动 OmniBox 本体：保持和官方镜像一致的工作目录与环境变量 */
 function startUpstream() {
   log(`启动 OmniBox：${BIN}（cwd=${APP}）`);
@@ -114,6 +140,9 @@ function startUpstream() {
 await patchIndex(await readVersion());
 
 const upstream = startUpstream();
+
+// 上游开始建库后注入，首次安装时表还不存在，脚本内部会等
+seedSpiders();
 
 // 投屏服务和 OmniBox 同容器、同进程树；挂了也不影响看片
 try {

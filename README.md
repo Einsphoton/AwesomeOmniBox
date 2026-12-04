@@ -115,6 +115,33 @@ OMNIBOX_IMAGE=lampon/omnibox:latest   # 想回稳定版就换成这一行
 
 脚本源码在 [spiders/](spiders/)，注入逻辑在 [scripts/seed-spiders.py](scripts/seed-spiders.py)。
 
+### 加上你自己的爬虫
+
+不用改镜像，也不用重新构建。把脚本放进**数据目录**：
+
+```
+/volume1/docker/omnibox-cast/data/
+└── cast-spiders/
+    ├── manifest.json          # 可选：自定义显示名、是否首页导航
+    └── my_source/
+        └── index.js           # 你的 OmniBox JS 爬虫
+```
+
+`manifest.json` 可选，格式：
+
+```json
+[{ "name": "我的自建源", "slug": "my_source", "home_nav": 1 }]
+```
+
+重启容器即可。规则：
+
+- 目录名就是 slug，源 id 是 `cast_<slug>`；
+- 同名 slug 会**覆盖内置源**（比如放一个 `dytt/` 就替换电影天堂的脚本）；
+- 脚本文件会被复制到 `data/spiders/cast_<slug>/index.js`，原文件备份为 `.bak-cast`；
+- 追加额外目录：`CAST_SPIDERS_EXTRA=/path1:/path2`。
+
+要让源**默认打进镜像/补丁包**（而不是挂在数据目录），把脚本放到仓库 `spiders/<slug>/index.js`，并加到 [spiders/manifest.json](spiders/manifest.json)，重新构建即可。
+
 ---
 
 ## 直接拉取镜像（推荐）
@@ -140,7 +167,7 @@ docker run -d \
 | `latest` | `main` 最新构建 |
 | `main` | `main` 分支最新构建 |
 | `sha-xxxxxxx` | 每个提交的不可变镜像 |
-| `v1.3.1` 等 | 打 `v*` tag 时的版本镜像 |
+| `v1.3.2` 等 | 打 `v*` tag 时的版本镜像 |
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
@@ -159,7 +186,7 @@ docker run -d \
 
 ### 方式一：一键脚本（推荐，NAS 上 SSH 一行）
 
-在 NAS 上开启 SSH 后直接执行（国内 CDN，脚本 50KB）：
+在 NAS 上开启 SSH 后直接执行（国内 CDN，脚本十几 KB）：
 
 ```bash
 curl -fsSL https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/install.sh \
@@ -170,7 +197,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/install.sh
 
 1. 检查 Docker / Compose；
 2. 拉取 `lampon/omnibox` 镜像——**国内源优先**（`docker.1ms.run` → `dockerproxy.net` → DaoCloud → 官方），本地已有就跳过，并校验 digest；
-3. 下载 50KB 补丁包（jsDelivr → GitHub 双源）并校验 sha256；
+3. 下载约 70KB 补丁包（jsDelivr → GitHub 双源）并校验 sha256；
 4. 生成 `docker-compose.yml`，数据目录、端口、直连优先全配好；
 5. `--up` 直接部署并等待 `/health` 就绪。
 
@@ -256,7 +283,7 @@ services:
 
 装完访问 `http://NAS地址:7023`。群晖「Container Manager → 项目 → 新增」、威联通「Container Station → 应用程序 → 创建」的填法一致，只需要把数据目录换成各自的路径（群晖 `/volume1/docker/...`、威联通 `/share/Container/...`）。
 
-> 不想手工粘贴？直接把这个文件整个复制进去即可：[docker-compose.oneclick.yml](docker-compose.oneclick.yml)。它会先用一个 8MB 的 alpine 容器下载 50KB 补丁（国内 CDN 优先），再启动 OmniBox，全程不需要 SSH。
+> 不想手工粘贴？直接把这个文件整个复制进去即可：[docker-compose.oneclick.yml](docker-compose.oneclick.yml)。它会先用一个 8MB 的 alpine 容器下载约 70KB 补丁（国内 CDN 优先），再启动 OmniBox，全程不需要 SSH。
 
 ### 方式五：给已装好的原生 OmniBox 打补丁（不换镜像）
 
@@ -265,7 +292,7 @@ services:
 
 ```bash
 npm run build:patch
-# 产出 dist/omnibox-cast-patch-<版本>.tar.gz（约 50KB）
+# 产出 dist/omnibox-cast-patch-<版本>.tar.gz（约 70KB）
 ```
 
 把解压后的目录放到 NAS（如 `/volume1/docker/omnibox-cast-patch`），在原来的 compose 里加挂载和 entrypoint：

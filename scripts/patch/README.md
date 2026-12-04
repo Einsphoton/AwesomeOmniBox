@@ -14,8 +14,10 @@
 /volume1/docker/omnibox-cast-patch/
 ├── boot.mjs
 ├── package.json
-├── src/            # 投屏服务（零第三方依赖）
-├── web/            # 前端投屏按钮 / 样式
+├── src/                    # 投屏服务（零第三方依赖）
+├── web/                    # 前端投屏按钮 / 样式
+├── spiders/                # 内置爬虫源 + manifest.json
+├── scripts/seed-spiders.py # 启动时注入爬虫
 └── docker-compose.yml
 ```
 
@@ -62,7 +64,17 @@ curl -s --compressed http://NAS地址:7023/ | grep -c omnibox-cast-loader
 
 打开 `http://NAS地址:7023`，进影片播放页，右上角出现「投屏」。
 
-## 四、说明
+## 四、自己的爬虫脚本
+
+放进数据目录即可，重启容器自动注入（详见仓库 README「加上你自己的爬虫」）：
+
+```
+/app/data/cast-spiders/<slug>/index.js   # 容器内路径
+```
+
+宿主机就是 `你的数据目录/cast-spiders/<slug>/index.js`。同名 slug 会覆盖内置源。
+
+## 五、说明
 
 - **升级 OmniBox**：换回官方新版本镜像即可，补丁在每次容器启动时重新注入，不依赖版本。
 - **不想用了**：删掉 `entrypoint`、`/opt/cast-patch` 挂载和 `7024` 端口，重建容器即恢复原样（容器内被改的 `index.html` 随容器重建消失）。

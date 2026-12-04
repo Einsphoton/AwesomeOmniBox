@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -22,7 +23,7 @@ from pathlib import Path
 
 PREFIX = "[seed]"
 
-BUILTINS = [
+DEFAULT_MANIFEST = [
     {"name": "电影人生", "slug": "dyrsok", "home_nav": 1},
     {"name": "电影天堂", "slug": "dytt", "home_nav": 1},
 ]
@@ -47,6 +48,108 @@ REQUIRED_COLUMNS = {
 
 def log(message: str) -> None:
     print(f"{PREFIX} {message}", flush=True)
+
+
+def safe_slug(value: str) -> str:
+    """目录名 -> 合法 slug（会拼进 id 和文件路径）。"""
+    slug = re.sub(r"[^A-Za-z0-9_.-]", "-", str(value or "").strip())
+    return slug.strip("-.")
+
+
+def load_manifest(source_dir: Path) -> list[dict]:
+    """读取内置脚本清单；没有 manifest.json 时退回默认两个源。"""
+    path = source_dir / "manifest.json"
+    if not path.is_file():
+        return [dict(item) for item in DEFAULT_MANIFEST]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log(f"manifest.json 解析失败，改用默认列表：{exc}")
+        return [dict(item) for item in DEFAULT_MANIFEST]
+
+    items = data.get("spiders") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return [dict(item) for item in DEFAULT_MANIFEST]
+
+    out: list[dict] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        slug = safe_slug(raw.get("slug") or raw.get("dir") or "")
+        if not slug:
+            continue
+        out.append(
+            {
+                "name": str(raw.get("name") or slug),
+                "slug": slug,
+                "home_nav": 1 if raw.get("home_nav", 1) else 0,
+            }
+        )
+    return out or [dict(item) for item in DEFAULT_MANIFEST]
+
+
+def load_extra_spiders(extra_dirs: list[Path]) -> list[dict]:
+    """扫描用户目录：<slug>/index.js，可选 manifest.json 指定显示名。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for extra in extra_dirs:
+        if not extra.is_dir():
+            continue
+        meta_by_slug: dict[str, dict] = {}
+        manifest = extra / "manifest.json"
+        if manifest.is_file():
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                items = data.get("spiders") if isinstance(data, dict) else data
+                for raw in items or []:
+                    if isinstance(raw, dict):
+                        slug = safe_slug(raw.get("slug") or raw.get("dir") or "")
+                        if slug:
+                            meta_by_slug[slug] = raw
+            except (OSError, ValueError) as exc:
+                log(f"{manifest} 解析失败，忽略：{exc}")
+
+        for child in sorted(extra.iterdir()):
+            if not child.is_dir() or not (child / "index.js").is_file():
+                continue
+            slug = safe_slug(child.name)
+            if not slug or slug in seen:
+                continue
+            seen.add(slug)
+            meta = meta_by_slug.get(slug, {})
+            out.append(
+                {
+                    "name": str(meta.get("name") or child.name),
+                    "slug": slug,
+                    "home_nav": 1 if meta.get("home_nav") else 0,
+                    "dir": child,
+                }
+            )
+    return out
+
+
+def collect_sources(source_dir: Path, data_dir: Path) -> list[dict]:
+    """内置清单 + 用户目录，同名 slug 以用户目录为准（方便不重建镜像就覆盖）。"""
+    entries: list[dict] = []
+    for item in load_manifest(source_dir):
+        folder = source_dir / item["slug"]
+        script = folder / "index.js"
+        if not script.is_file():
+            log(f"缺少内置脚本：{script}")
+            continue
+        entries.append({**item, "dir": folder, "kind": "内置"})
+
+    extra_dirs = [data_dir / "cast-spiders"]
+    for raw in (os.environ.get("CAST_SPIDERS_EXTRA") or "").split(os.pathsep):
+        raw = raw.strip()
+        if raw:
+            extra_dirs.append(Path(raw))
+
+    merged: dict[str, dict] = {item["slug"]: item for item in entries}
+    for item in load_extra_spiders(extra_dirs):
+        item["kind"] = "自定义"
+        merged[item["slug"]] = item
+    return list(merged.values())
 
 
 def env_int(name: str, default: int) -> int:
@@ -186,12 +289,17 @@ def main() -> int:
         log(f"内置脚本目录不存在：{source_dir}")
         return 1
 
+    sources = collect_sources(source_dir, data_dir)
+    if not sources:
+        log("没有可注入的爬虫脚本（spiders/ 与 data/cast-spiders/ 都是空的）")
+        return 1
+
     texts: dict[str, str] = {}
-    for item in BUILTINS:
-        path = source_dir / item["slug"] / "index.js"
+    for item in sources:
+        path = item["dir"] / "index.js"
         if not path.is_file():
-            log(f"缺少内置脚本：{path}")
-            return 1
+            log(f"缺少脚本，跳过：{path}")
+            continue
         texts[item["slug"]] = path.read_text(encoding="utf-8")
 
     conn = wait_for_table(db_path, "spider_source", wait_seconds)
@@ -205,12 +313,16 @@ def main() -> int:
             log(f"spider_source 缺列：{', '.join(sorted(missing))}，跳过")
             return 1
 
-        for item in BUILTINS:
+        injected = 0
+        for item in sources:
+            if item["slug"] not in texts:
+                continue
             for attempt in range(3):
                 try:
                     result = upsert_source(conn, item, texts[item["slug"]], spiders_dir)
                     conn.commit()
-                    log(result)
+                    injected += 1
+                    log(f"[{item['kind']}] {result}")
                     break
                 except sqlite3.OperationalError as exc:
                     if attempt >= 2:
@@ -218,7 +330,9 @@ def main() -> int:
                     log(f"数据库忙，重试（{exc}）")
                     time.sleep(0.5)
         conn.commit()
-        log(f"完成：{len(BUILTINS)} 个内置源")
+        builtin = sum(1 for item in sources if item.get("kind") == "内置" and item["slug"] in texts)
+        custom = sum(1 for item in sources if item.get("kind") == "自定义" and item["slug"] in texts)
+        log(f"完成：{injected} 个源（内置 {builtin}，自定义 {custom}）")
         return 0
     except Exception as exc:  # noqa: BLE001 - 启动期兜底，不能阻断上游
         log(f"注入失败：{exc}")

@@ -88,3 +88,57 @@ conn.close()`,
   );
   assert.equal(count, 2);
 });
+
+test('自定义爬虫：放进 data/cast-spiders 就能自动注入，同名覆盖内置', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'obx-seed-custom-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const db = join(dir, 'data.sqlite');
+  python(
+    `import sqlite3
+conn = sqlite3.connect(${JSON.stringify(db)})
+conn.executescript(${JSON.stringify(SCHEMA)})
+conn.commit(); conn.close()`,
+  );
+
+  // 用户自己的脚本：myspider + 覆盖内置 dytt
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(join(dir, 'cast-spiders', 'myspider'), { recursive: true });
+  await writeFile(join(dir, 'cast-spiders', 'myspider', 'index.js'), '// @name 我的源\nexport default {};\n');
+  await mkdir(join(dir, 'cast-spiders', 'dytt'), { recursive: true });
+  await writeFile(join(dir, 'cast-spiders', 'dytt', 'index.js'), '// @name 电影天堂\n// 自定义覆盖版\n');
+  await writeFile(
+    join(dir, 'cast-spiders', 'manifest.json'),
+    JSON.stringify([{ name: '我的自定义源', slug: 'myspider', home_nav: 1 }]),
+  );
+
+  const env = {
+    ...process.env,
+    DATABASE_TYPE: 'sqlite',
+    CAST_SEED_SPIDERS: '1',
+    OMNIBOX_DATA: dir,
+    CAST_SPIDERS: SPIDERS,
+    CAST_SEED_WAIT: '3',
+  };
+
+  const out = seed(env);
+  assert.match(out, /自定义/);
+  assert.match(out, /完成：3 个源（内置 1，自定义 2）/);
+
+  const rows = JSON.parse(
+    python(
+      `import sqlite3, json
+conn = sqlite3.connect(${JSON.stringify(db)})
+print(json.dumps(conn.execute("select id,name,script_path,is_home_nav from spider_source order by id").fetchall()))
+conn.close()`,
+      env,
+    ),
+  );
+  const byId = Object.fromEntries(rows.map((r) => [r[0], r]));
+  assert.equal(byId.cast_myspider[1], '我的自定义源');
+  assert.equal(byId.cast_myspider[2], 'cast_myspider/index.js');
+  assert.equal(byId.cast_myspider[3], 1);
+
+  const override = await readFile(join(dir, 'spiders', 'cast_dytt', 'index.js'), 'utf8');
+  assert.match(override, /自定义覆盖版/);
+});

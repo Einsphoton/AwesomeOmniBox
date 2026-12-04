@@ -36,6 +36,9 @@ await cp(new URL('web/', ROOT), `${dir}/web`, { recursive: true });
 await cp(new URL('package.json', ROOT), `${dir}/package.json`);
 await cp(new URL('scripts/patch/boot.mjs', ROOT), `${dir}/boot.mjs`);
 await cp(new URL('scripts/patch/README.md', ROOT), `${dir}/README.md`);
+await cp(new URL('spiders/', ROOT), `${dir}/spiders`, { recursive: true });
+await mkdir(`${dir}/scripts`, { recursive: true });
+await cp(new URL('scripts/seed-spiders.py', ROOT), `${dir}/scripts/seed-spiders.py`);
 
 const compose = `# 给已经装好的原生 OmniBox 加投屏：挂载本目录 + 改 entrypoint
 # 数据目录、镜像版本换成你自己的即可

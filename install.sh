@@ -350,4 +350,5 @@ echo
 echo "说明："
 echo "  • 投屏端口固定 7024（前端写死），只给局域网用，别映射到公网"
 echo "  • 升级 OmniBox：改 --image 重新跑一次，或 docker compose pull（需要能访问源）"
+echo "  • 自定义爬虫：放到 $DATA/cast-spiders/<名字>/index.js，重启容器自动注入"
 echo "  • 卸载投屏：删掉 compose 里的 entrypoint 和 /opt/cast-patch 挂载，重建容器"

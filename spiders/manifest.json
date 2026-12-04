@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "spiders": [
+    { "name": "电影人生", "slug": "dyrsok", "home_nav": 1 },
+    { "name": "电影天堂", "slug": "dytt", "home_nav": 1 }
+  ]
+}
