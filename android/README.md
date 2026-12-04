@@ -131,10 +131,12 @@ cd android
 
 ```properties
 storeFile=keystore/omnibox-cast.jks
-storePassword=omniboxcast
+storePassword=<你的密码>
 keyAlias=omniboxcast
-keyPassword=omniboxcast
+keyPassword=<你的密码>
 ```
+
+> 不要把真实密码写进 README 或提交记录；`keystore.properties` 与 `keystore/` 已在 `.gitignore` 里。
 
 自己生成证书：
 
