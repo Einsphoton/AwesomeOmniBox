@@ -1,7 +1,8 @@
 // @name 电影天堂
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.0.6
+// @version 1.0.6-cast.1
+// @note 首页改为 20 条 + 请求预算 + 轻量列表兜底 + 60s 缓存，避免 home 请求超时
 // @builtin omnibox-cast
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/电影天堂.js
 const OmniBox = require("omnibox_sdk");
@@ -244,6 +245,26 @@ function parseCategoryFilterParams(params = {}) {
     }
 
     return result;
+}
+
+// 首页请求预算：videolist 100 条在冷缓存下要 5~7 秒，容易撞上 OmniBox 的执行超时
+const HOME_PAGE_SIZE = 20;
+const HOME_TIMEOUT_MS = 3000;
+const HOME_CACHE_TTL_MS = 60 * 1000;
+let homeCache = { at: 0, data: null };
+
+/** 给一个 promise 加时间预算；超时后不再等待（原请求自行结束，挂 catch 避免未处理拒绝） */
+function withBudget(promise, ms, label) {
+    let timer = null;
+    promise.catch(function () {});
+    const budget = new Promise(function (_, reject) {
+        timer = setTimeout(function () {
+            reject(new Error(label + " 超时（" + ms + "ms）"));
+        }, ms);
+    });
+    return Promise.race([promise, budget]).finally(function () {
+        if (timer) clearTimeout(timer);
+    });
 }
 
 // 全局参数
@@ -749,31 +770,51 @@ async function fetchAllMerged(group, page) {
  * @returns {Object} 返回分类列表
  */
 async function home(params) {
-    try {
-        OmniBox.log("info", "获取首页数据 (使用自定义分类)");
-        // 构建自定义分类
-        const classes = Object.entries(CATEGORY_CONFIG).map(([type_id, config]) => ({
-            type_id: type_id,
-            type_name: config.name,
-        }));
-
-        const response = await requestSiteAPI({
-            ac: "videolist",
-            pg: "1",
-            pagesize: 100,
-            limit: 100,
-        });
-        const videos = formatVideos(response.list || []);
-        const filters = buildHomeFiltersFromCategoryConfig();
-        return {
-            class: classes,
-            list: videos,
-            filters: filters,
-        };
-    } catch (error) {
-        OmniBox.log("error", `获取首页数据失败: ${error.message}`);
-        return { class: [], list: [], filters: {} };
+    // 首页会被频繁调用，缓存 60 秒，避免每次重拉 1MB
+    if (homeCache.data && Date.now() - homeCache.at < HOME_CACHE_TTL_MS) {
+        return homeCache.data;
     }
+
+    const classes = Object.entries(CATEGORY_CONFIG).map(([type_id, config]) => ({
+        type_id: type_id,
+        type_name: config.name,
+    }));
+    const filters = buildHomeFiltersFromCategoryConfig();
+
+    let videos = [];
+    try {
+        OmniBox.log("info", `获取首页数据（${HOME_PAGE_SIZE} 条）`);
+        const response = await withBudget(
+            requestSiteAPI({
+                ac: "videolist",
+                pg: "1",
+                pagesize: HOME_PAGE_SIZE,
+                limit: HOME_PAGE_SIZE,
+            }),
+            HOME_TIMEOUT_MS,
+            "首页 videolist"
+        );
+        videos = formatVideos(response.list || []);
+    } catch (error) {
+        // 兜底：轻量列表接口只要几百毫秒，没有封面但至少首页不报错
+        OmniBox.log("warn", `首页 videolist 失败，改用轻量列表: ${error.message}`);
+        try {
+            const light = await withBudget(
+                requestSiteAPI({ ac: "list", pg: "1", pagesize: HOME_PAGE_SIZE }),
+                HOME_TIMEOUT_MS,
+                "首页 list"
+            );
+            videos = formatVideos(light.list || []);
+        } catch (error2) {
+            OmniBox.log("warn", `首页轻量列表也失败: ${error2.message}`);
+            videos = [];
+        }
+    }
+
+    const data = { class: classes, list: videos, filters: filters };
+    // 只要拿到了分类就缓存，失败时也避免连续重试
+    homeCache = { at: Date.now(), data: data };
+    return data;
 }
 
 /**

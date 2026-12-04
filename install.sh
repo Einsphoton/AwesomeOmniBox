@@ -31,7 +31,7 @@ DEFAULT_IMAGE="lampon/omnibox:v3.2.1-beta.1"
 # 截至 2026-10 的官方镜像 digest，用来校验镜像源没有给错内容
 DEFAULT_DIGEST="sha256:5cd75ed86222f07256efdeb48e214d6fd7a78c0935e3dd2d6cb33343ebfde1dd"
 # 补丁包固定到 tag：jsDelivr 的 @main 有缓存，可能发旧包导致 sha 对不上
-PATCH_REF="v1.3.2"
+PATCH_REF="v1.3.3"
 MIRRORS="docker.1ms.run dockerproxy.net docker.m.daocloud.io"
 
 DIR=""

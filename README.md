@@ -167,7 +167,7 @@ docker run -d \
 | `latest` | `main` 最新构建 |
 | `main` | `main` 分支最新构建 |
 | `sha-xxxxxxx` | 每个提交的不可变镜像 |
-| `v1.3.2` 等 | 打 `v*` tag 时的版本镜像 |
+| `v1.3.3` 等 | 打 `v*` tag 时的版本镜像 |
 
 > **第一次用 GHCR**：在 GitHub 仓库右侧 → **Packages** → `awesomeomnibox` → **Package settings** → **Change visibility** → **Public**。公开后就能匿名 `docker pull`；如果保持私有，先 `docker login ghcr.io -u Einsphoton` 再拉。
 >
