@@ -30,6 +30,8 @@ BRANCH="main"
 DEFAULT_IMAGE="lampon/omnibox:v3.2.1-beta.1"
 # 截至 2026-10 的官方镜像 digest，用来校验镜像源没有给错内容
 DEFAULT_DIGEST="sha256:5cd75ed86222f07256efdeb48e214d6fd7a78c0935e3dd2d6cb33343ebfde1dd"
+# 补丁包固定到 tag：jsDelivr 的 @main 有缓存，可能发旧包导致 sha 对不上
+PATCH_REF="v1.3.2"
 MIRRORS="docker.1ms.run dockerproxy.net docker.m.daocloud.io"
 
 DIR=""
@@ -245,7 +247,7 @@ if [ -f "$SCRIPT_DIR/src/server.mjs" ] && [ -f "$SCRIPT_DIR/scripts/patch/boot.m
 else
   # 2) 下载预打包补丁（只有 50KB，国内 CDN 优先）
   done_patch=0
-  for base in "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH" "https://raw.githubusercontent.com/$REPO/$BRANCH"; do
+  for base in "https://cdn.jsdelivr.net/gh/$REPO@$PATCH_REF" "https://raw.githubusercontent.com/$REPO/$PATCH_REF"; do
     url="$base/patch/omnibox-cast-patch.tar.gz"
     info "下载补丁包：$url"
     if download "$url" "$TMP/patch.tgz"; then
@@ -253,7 +255,8 @@ else
         expect=$(awk '{print $1}' "$TMP/patch.sha256")
         actual=$(sha256_of "$TMP/patch.tgz")
         if [ -n "$actual" ] && [ "$expect" != "$actual" ]; then
-          die "补丁包 sha256 校验失败（期望 $expect，实际 $actual）"
+          info "该源补丁包 sha256 不匹配（可能是 CDN 缓存），换下一个源"
+          continue
         fi
         [ -n "$actual" ] && ok "补丁包校验通过"
       fi

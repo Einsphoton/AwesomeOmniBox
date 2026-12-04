@@ -186,10 +186,10 @@ docker run -d \
 
 ### 方式一：一键脚本（推荐，NAS 上 SSH 一行）
 
-在 NAS 上开启 SSH 后直接执行（国内 CDN，脚本十几 KB）：
+在 NAS 上开启 SSH 后直接执行（脚本十几 KB；GitHub 慢可换 `https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/install.sh`）：
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/Einsphoton/AwesomeOmniBox@main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Einsphoton/AwesomeOmniBox/main/install.sh \
   | sudo sh -s -- --up
 ```
 
