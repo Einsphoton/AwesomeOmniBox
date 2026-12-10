@@ -1,0 +1,27 @@
+Aurora — 极光影视
+Copyright (c) 2026 Aurora contributors
+
+This product includes or depends on the following third-party software:
+
+- Node.js — MIT License — https://nodejs.org
+- nodejs-mobile — MIT License — https://github.com/nodejs-mobile/nodejs-mobile
+- Hono — MIT License — https://hono.dev
+- React, React DOM — MIT License — https://react.dev
+- Vite — MIT License — https://vite.dev
+- hls.js — Apache-2.0 — https://github.com/video-dev/hls.js
+- AndroidX / Jetpack Compose / Media3 — Apache-2.0 — https://developer.android.com/jetpack
+- Coil — Apache-2.0 — https://coil-kt.github.io/coil/
+- OkHttp / Retrofit / Gson — Apache-2.0 — https://square.github.io/
+- cheerio — MIT License — https://cheerio.js.org
+- axios — MIT License — https://axios-http.com
+- fflate — MIT License — https://github.com/101arrowz/fflate
+
+The OmniBox-Spider repository and the scripts therein are third-party
+content maintained by their respective authors. Aurora only implements the
+publicly documented script interface; no OmniBox application source code or
+binary is bundled. A copy of the third-party 电影天堂 script is bundled as an
+offline seed (server/src/spider/builtin/movie-paradise.js). See
+https://github.com/Silent1566/OmniBox-Spider for their terms.
+
+All movie titles, posters and metadata shown by user-configured scripts
+belong to their respective rights holders. Aurora stores no video content.

@@ -1,0 +1,37 @@
+{
+  "name": "@aurora/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.mjs",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.8",
+    "axios": "^1.7.9",
+    "cheerio": "^1.0.0",
+    "crypto-js": "^4.2.0",
+    "dayjs": "^1.11.13",
+    "fflate": "^0.8.2",
+    "hono": "^4.6.14",
+    "iconv-lite": "^0.6.3",
+    "opencc-js": "^1.0.5",
+    "qs": "^6.13.1",
+    "zod": "^3.24.1",
+    "undici": "^6.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "@types/crypto-js": "^4.2.2",
+    "@types/qs": "^6.9.17"
+  }
+}

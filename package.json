@@ -1,0 +1,24 @@
+{
+  "name": "aurora-media-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aurora — a self-hosted, multi-client media aggregation hub compatible with OmniBox spider scripts.",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @aurora/server dev",
+    "dev:web": "pnpm --filter @aurora/web dev",
+    "build": "node scripts/embed-builtin.mjs && pnpm --filter @aurora/web build && pnpm --filter @aurora/server build",
+    "start": "node server/dist/index.mjs",
+    "test": "pnpm --filter @aurora/server test",
+    "typecheck": "pnpm -r typecheck",
+    "android:engine": "node scripts/embed-builtin.mjs && node scripts/build-mobile-engine.mjs",
+    "android:assets": "node scripts/prepare-android.mjs",
+    "builtin:embed": "node scripts/embed-builtin.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}

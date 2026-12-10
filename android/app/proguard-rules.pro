@@ -1,0 +1,2 @@
+-keep class com.aurora.hub.model.** { *; }
+-keepattributes Signature

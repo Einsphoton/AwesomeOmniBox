@@ -1,0 +1,18 @@
+.git
+.github
+node_modules
+**/node_modules
+data
+.cache
+.toolchain
+.toolchain 2
+android
+dist
+**/dist
+*.log
+.DS_Store
+docs/images
+README.md
+.runtime
+.pnpm-store
+artifacts

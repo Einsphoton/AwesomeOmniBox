@@ -1,0 +1,179 @@
+package com.aurora.hub.ui.tv
+
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import com.aurora.hub.AppViewModel
+import com.aurora.hub.data.SearchAggregate
+import com.aurora.hub.ui.common.EmptyPane
+import com.aurora.hub.ui.common.LoadingPane
+import com.aurora.hub.ui.theme.AuroraColors
+import kotlinx.coroutines.delay
+
+private val tvHotSearches = listOf("沙丘", "繁花", "三体", "进击的巨人", "奥本海默", "庆余年", "鬼灭之刃")
+
+@Composable
+fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val base = viewModel.repository.baseUrl
+    val focus = remember { FocusRequester() }
+    var query by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<SearchAggregate?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var activeSource by remember { mutableStateOf("all") }
+
+    LaunchedEffect(Unit) {
+        delay(300)
+        runCatching { focus.requestFocus() }
+    }
+
+    LaunchedEffect(query) {
+        val keyword = query.trim()
+        if (keyword.isBlank()) {
+            result = null
+            return@LaunchedEffect
+        }
+        delay(420)
+        loading = true
+        viewModel.repository.search(keyword).onSuccess { result = it }
+        loading = false
+    }
+
+    val groups = (result?.results ?: emptyList()).filter { it.list.isNotEmpty() }
+    val shown = if (activeSource == "all") groups else groups.filter { it.sourceId == activeSource }
+
+    Column(Modifier.fillMaxSize().background(AuroraColors.Background).padding(horizontal = 56.dp, vertical = 30.dp)) {
+        TvTopNav(
+            current = "search",
+            serverLabel = if (state.prefs.mode == com.aurora.hub.data.HubMode.LOCAL) "本机引擎" else state.prefs.serverUrl,
+            online = state.ready,
+            onNavigate = { route -> if (route != "search") nav.navigate(route) },
+        )
+        Spacer(Modifier.height(22.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(0.68f).focusRequester(focus),
+            placeholder = { Text("搜索电影、剧集、动漫…", color = AuroraColors.Muted2) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = AuroraColors.Muted) },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        )
+        Spacer(Modifier.height(12.dp))
+        if (query.isBlank()) {
+            Text("热门搜索", color = AuroraColors.Muted2, fontSize = 8.sp, letterSpacing = 2.sp)
+            Spacer(Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(tvHotSearches) { keyword ->
+                    Text(
+                        keyword,
+                        color = AuroraColors.InkDim,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+                            .clickable { query = keyword }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("参与聚合搜索的片源：${state.sources.count { it.enabled && it.indexs }} 个", color = AuroraColors.Muted2, fontSize = 9.sp)
+            return@Column
+        }
+        if (loading && result == null) {
+            LoadingPane("并发搜索中…")
+            return@Column
+        }
+        if (result != null && groups.isEmpty()) {
+            EmptyPane("没有找到相关结果", "换个关键词，或在设置里开启更多片源的聚合搜索。")
+            return@Column
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+            SearchTab("全部", groups.sumOf { it.list.size }, activeSource == "all") { activeSource = "all" }
+            groups.take(5).forEach { group ->
+                SearchTab(group.sourceName, group.list.size, activeSource == group.sourceId) { activeSource = group.sourceId }
+            }
+        }
+        shown.forEach { group ->
+            Text(
+                group.sourceName,
+                color = AuroraColors.Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(group.list.take(18), key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                    TvPosterCard(
+                        vod = vod,
+                        baseUrl = base,
+                        imageProxy = state.settings.imageProxy,
+                        focused = false,
+                        onClick = {
+                            nav.navigate("detail/${Uri.encode(vod.sourceId ?: group.sourceId)}/${Uri.encode(vod.vodId)}")
+                        },
+                        onFocused = {},
+                        cardWidth = 132,
+                    )
+                }
+            }
+        }
+        if (loading) LoadingPane("正在加载更多结果…")
+    }
+}
+
+@Composable
+private fun SearchTab(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+    Text(
+        "$label $count",
+        color = if (active) AuroraColors.GoldInk else AuroraColors.Muted,
+        fontSize = 10.sp,
+        modifier = Modifier
+            .background(if (active) AuroraColors.Gold else Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}

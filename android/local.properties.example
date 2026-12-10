@@ -1,0 +1,2 @@
+# Point these at your local Android SDK / JDK 17.
+sdk.dir=/path/to/android-sdk
