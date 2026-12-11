@@ -47,7 +47,7 @@ export default function Sidebar() {
         </div>
         <div className="source-nav">
           {enabled.map((source) => (
-            <NavLink key={source.id} to={`/browse/${source.id}`} className="source-nav__item">
+            <NavLink key={source.id} to={`/browse/${encodeURIComponent(source.id)}`} className="source-nav__item">
               <span className="source-nav__dot" />
               <span className="source-nav__name">{source.name}</span>
               <span className="source-nav__count">{source.group.split(' / ').pop()}</span>

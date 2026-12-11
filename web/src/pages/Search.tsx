@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Search as SearchIcon, Sparkles, Timer, TriangleAlert } from 'lucide-react';
-import type { SearchAggregate } from '../../../shared/api';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, Search as SearchIcon, Sparkles, Timer, TriangleAlert } from 'lucide-react';
+import type { Category, SearchAggregate } from '../../../shared/api';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import Poster from '../components/Poster';
@@ -20,6 +20,9 @@ export default function SearchPage() {
   const [error, setError] = useState('');
   const [activeSource, setActiveSource] = useState('all');
   const [showErrors, setShowErrors] = useState(false);
+  const [genre, setGenre] = useState('');
+  const [year, setYear] = useState('');
+  const [browseCategories, setBrowseCategories] = useState<Category[]>([]);
   const [recent, setRecent] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
@@ -39,6 +42,8 @@ export default function SearchPage() {
     let alive = true;
     setLoading(true);
     setActiveSource('all');
+    setGenre('');
+    setYear('');
     (async () => {
       try {
         const next = await api.search(query);
@@ -71,8 +76,36 @@ export default function SearchPage() {
   const searchable = sources.filter((source) => source.enabled && source.indexs);
   const results = data?.results.filter((item) => item.list.length > 0) ?? [];
   const failures = data?.results.filter((item) => item.error) ?? [];
-  const shown = activeSource === 'all' ? results : results.filter((item) => item.sourceId === activeSource);
+  const sourceShown = activeSource === 'all' ? results : results.filter((item) => item.sourceId === activeSource);
+  const genres = [...new Set(sourceShown.flatMap((item) => item.list.map((vod) => vod.type_name).filter(Boolean) as string[]))].slice(0, 14);
+  const years = [...new Set(sourceShown.flatMap((item) => item.list.map((vod) => vod.vod_year).filter(Boolean) as string[]))]
+    .sort((a, b) => Number(b) - Number(a))
+    .slice(0, 10);
+  const shown = sourceShown
+    .map((group) => ({
+      ...group,
+      list: group.list.filter((vod) => (!genre || vod.type_name === genre) && (!year || vod.vod_year === year)),
+    }))
+    .filter((group) => group.list.length > 0);
   const total = shown.reduce((sum, item) => sum + item.list.length, 0);
+  const browseSourceId = activeSource !== 'all' ? activeSource : results[0]?.sourceId || '';
+
+  useEffect(() => {
+    if (!browseSourceId) {
+      setBrowseCategories([]);
+      return;
+    }
+    let alive = true;
+    api.home(browseSourceId, true)
+      .then((result) => {
+        if (!alive) return;
+        setBrowseCategories(result.sections[0]?.data.class || []);
+      })
+      .catch(() => {
+        if (alive) setBrowseCategories([]);
+      });
+    return () => { alive = false; };
+  }, [browseSourceId, query]);
 
   const sourceChips = useMemo(
     () => [
@@ -119,11 +152,11 @@ export default function SearchPage() {
           </div>
           <div className="chip-grid">
             {searchable.map((source) => (
-              <span key={source.id} className="source-chip">
+              <Link key={source.id} to={`/browse/${encodeURIComponent(source.id)}`} className="source-chip">
                 <span className="source-chip__dot" />
                 {source.name}
                 <small>{source.group}</small>
-              </span>
+              </Link>
             ))}
             {searchable.length === 0 && (
               <Empty
@@ -199,6 +232,59 @@ export default function SearchPage() {
               <Timer size={13} /> {data ? `${(data.elapsedMs / 1000).toFixed(1)}s` : ''}
             </span>
           </div>
+
+          {(genres.length > 0 || years.length > 0 || activeSource !== 'all') && (
+          <div className="search-filterbar">
+            {genres.length > 0 && (
+              <div className="search-filterbar__group">
+                <span>类型</span>
+                <button type="button" className={!genre ? 'is-active' : ''} onClick={() => setGenre('')}>全部</button>
+                {genres.map((item) => (
+                  <button key={item} type="button" className={genre === item ? 'is-active' : ''} onClick={() => setGenre(item)}>
+                    {item}
+                  </button>
+                ))}
+              </div>
+            )}
+            {years.length > 0 && (
+              <div className="search-filterbar__group">
+                <span>年份</span>
+                <button type="button" className={!year ? 'is-active' : ''} onClick={() => setYear('')}>全部</button>
+                {years.map((item) => (
+                  <button key={item} type="button" className={year === item ? 'is-active' : ''} onClick={() => setYear(item)}>
+                    {item}
+                  </button>
+                ))}
+              </div>
+            )}
+            {activeSource !== 'all' && (
+              <Link className="search-filterbar__browse" to={`/browse/${encodeURIComponent(activeSource)}`}>
+                按分类浏览 <ArrowRight size={13} />
+              </Link>
+            )}
+          </div>
+          )}
+
+          {browseCategories.length > 0 && (
+            <div className="search-categorybar">
+              <span>按分类浏览 {results.find((item) => item.sourceId === browseSourceId)?.sourceName || ''}</span>
+              <div>
+                {browseCategories.map((category) => (
+                  <Link key={category.type_id} to={`/browse/${encodeURIComponent(browseSourceId)}?category=${encodeURIComponent(category.type_id)}`}>
+                    {category.type_name}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {shown.length === 0 && (
+            <Empty
+              title="当前筛选没有结果"
+              description="清空类型或年份筛选，或者换一个片源。"
+              action={{ label: '清空筛选', onClick: () => { setGenre(''); setYear(''); } }}
+            />
+          )}
 
           {shown.map((group) => (
             <section key={group.sourceId} className="search-group">

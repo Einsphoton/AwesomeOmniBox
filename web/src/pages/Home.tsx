@@ -5,6 +5,7 @@ import type { AggregatedHome, HistoryItem } from '../../../shared/api';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import Hero from '../components/Hero';
+import ExploreBar from '../components/ExploreBar';
 import Poster from '../components/Poster';
 import Row from '../components/Rail';
 import SmartImage from '../components/SmartImage';
@@ -134,6 +135,8 @@ export default function HomePage() {
       )}
 
       <div className="home__body">
+        {sections.length > 0 && <ExploreBar sections={sections} />}
+
         {history.length > 0 && (
           <Row title="继续观看" eyebrow="CONTINUE WATCHING" moreHref="/library" moreLabel="全部记录">
             {history.map((item) => (

@@ -8,14 +8,28 @@ import Poster from '../components/Poster';
 import Empty from '../components/Empty';
 import Spinner from '../components/Spinner';
 
+function readFilters(value: string | null): Record<string, string> {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+    );
+  } catch {
+    return {};
+  }
+}
+
 export default function BrowsePage() {
-  const { sourceId = '' } = useParams();
+  const rawSourceId = useParams().sourceId || '';
+  const sourceId = (() => { try { return decodeURIComponent(rawSourceId); } catch { return rawSourceId; } })();
   const [params, setParams] = useSearchParams();
   const { sources, notify } = useApp();
   const source = sources.find((item) => item.id === sourceId);
   const [home, setHome] = useState<HomePayload | null>(null);
   const [categoryId, setCategoryId] = useState(params.get('category') || '');
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [filters, setFilters] = useState<Record<string, string>>(() => readFilters(params.get('filters')));
   const [page, setPage] = useState(1);
   const [payload, setPayload] = useState<CategoryPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,16 +37,37 @@ export default function BrowsePage() {
 
   useEffect(() => {
     let alive = true;
+    setHome(null);
+    setCategoryId('');
+    setFilters(readFilters(params.get('filters')));
+    setPayload(null);
+    setPage(1);
+    setError('');
     setLoading(true);
+    if (!sourceId) {
+      setError('片源地址为空，请从侧栏重新选择。');
+      setLoading(false);
+      return () => { alive = false; };
+    }
+    if (sources.length > 0 && !source) {
+      setError('这个片源不存在或已被移除，请从左侧重新选择。');
+      setLoading(false);
+      return () => { alive = false; };
+    }
     (async () => {
       try {
-        const result = await api.home(sourceId);
+        const result = await api.home(sourceId, true);
         if (!alive) return;
         const section = result.sections[0];
         if (section?.error) throw new Error(section.error);
         const data = section?.data || { class: [], list: [] };
         setHome(data);
-        setCategoryId((current) => current || (data.class.some((item) => item.type_id === 'all') ? 'all' : data.class[0]?.type_id || ''));
+        const requested = params.get('category') || '';
+        const preferred = data.class.find((item) => item.type_id === requested);
+        setCategoryId(
+          preferred?.type_id
+            || (data.class.some((item) => item.type_id === 'all') ? 'all' : data.class[0]?.type_id || ''),
+        );
       } catch (caught) {
         if (!alive) return;
         setError((caught as Error).message);
@@ -43,7 +78,7 @@ export default function BrowsePage() {
     return () => {
       alive = false;
     };
-  }, [sourceId]);
+  }, [sourceId, source?.id, sources.length]);
 
   useEffect(() => {
     if (!categoryId) return;
@@ -77,12 +112,22 @@ export default function BrowsePage() {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('category', id);
+      next.delete('filters');
       return next;
     });
   };
 
   const setFilter = (key: string, value: string) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+    setFilters((prev) => {
+      const next = { ...prev, [key]: value };
+      setParams((current) => {
+        const query = new URLSearchParams(current);
+        query.set('category', categoryId);
+        query.set('filters', JSON.stringify(next));
+        return query;
+      });
+      return next;
+    });
     setPage(1);
   };
 

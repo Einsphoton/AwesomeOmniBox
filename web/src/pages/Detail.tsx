@@ -257,7 +257,7 @@ export default function DetailPage() {
 
       <footer className="detail__foot">
         <span>Aurora 不存储任何视频文件，仅聚合片源返回的公开链接。</span>
-        <Link to={`/browse/${sourceId}`}>浏览「{sourceName}」全部内容 →</Link>
+        <Link to={`/browse/${encodeURIComponent(sourceId)}`}>浏览「{sourceName}」全部内容 →</Link>
       </footer>
     </article>
   );

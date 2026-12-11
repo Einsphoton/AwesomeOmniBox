@@ -397,6 +397,7 @@ export function createApp() {
 
   /* ---------------- static web ---------------- */
 
+
   const publicDir = config.assetsDir;
   if (fs.existsSync(publicDir)) {
     app.use('/demo/*', serveStatic({ root: path.relative(process.cwd(), publicDir) || '.' }));

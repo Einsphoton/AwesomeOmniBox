@@ -35,6 +35,16 @@ export function clearAggregateCache(sourceId?: string): void {
   for (const key of detailCache.keys()) if (key.startsWith(`${sourceId}:`)) detailCache.delete(key);
 }
 
+function decodeEntities(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&nbsp;/gi, ' ');
+}
+
 function normalizeVod(raw: any, source: StoredSource): VodItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const id = raw.vod_id ?? raw.id ?? raw.videoId ?? raw.video_id;
@@ -43,11 +53,11 @@ function normalizeVod(raw: any, source: StoredSource): VodItem | null {
   return {
     ...raw,
     vod_id: String(id),
-    vod_name: String(name),
+    vod_name: decodeEntities(name),
     vod_pic: raw.vod_pic || raw.pic || raw.cover || raw.poster || '',
     type_id: raw.type_id !== undefined ? String(raw.type_id) : '',
-    type_name: raw.type_name || raw.typeName || '',
-    vod_remarks: raw.vod_remarks || raw.remarks || '',
+    type_name: decodeEntities(raw.type_name || raw.typeName || ''),
+    vod_remarks: decodeEntities(raw.vod_remarks || raw.remarks || ''),
     vod_year: raw.vod_year || raw.year || '',
     vod_douban_score: raw.vod_douban_score || raw.score || '',
     source_id: source.id,
@@ -61,14 +71,14 @@ function normalizeHome(raw: any, source: StoredSource): HomePayload {
     ? payload.class
         .map((item: any) => ({
           type_id: String(item?.type_id ?? item?.id ?? ''),
-          type_name: String(item?.type_name ?? item?.name ?? ''),
+          type_name: decodeEntities(item?.type_name ?? item?.name ?? ''),
         }))
         .filter((item: { type_id: string; type_name: string }) => item.type_id && item.type_name)
     : Array.isArray(payload.categories)
       ? payload.categories
           .map((item: any) => ({
             type_id: String(item?.type_id ?? item?.id ?? ''),
-            type_name: String(item?.type_name ?? item?.name ?? ''),
+            type_name: decodeEntities(item?.type_name ?? item?.name ?? ''),
           }))
           .filter((item: { type_id: string; type_name: string }) => item.type_id && item.type_name)
       : [];
