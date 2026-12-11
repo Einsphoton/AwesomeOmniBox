@@ -76,6 +76,7 @@ private fun TvShell(viewModel: AppViewModel) {
     val nav = rememberNavController()
     NavHost(navController = nav, startDestination = "home") {
         composable("home") { TvHomeScreen(viewModel, nav) }
+        composable("browse") { TvBrowseScreen(viewModel, nav) }
         composable("search") { TvSearchScreen(viewModel, nav) }
         composable("library") { TvLibraryScreen(viewModel, nav) }
         composable("settings") { TvSettingsScreen(viewModel, nav) }

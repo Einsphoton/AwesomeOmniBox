@@ -172,6 +172,7 @@ docker compose up -d --build
 
 ### Android 端
 
+- 手机/电视底部或顶部导航新增「浏览」：先选片源，再选电影/电视剧/动漫/综艺等分类，最后用类型/地区/年份/排序筛选。
 - 手机端：设置 → 片源 → 「+」添加脚本 URL，或切换数据源。
 - 电视端：设置 → 片源启停；深度管理请在手机/网页完成。
 - 本机模式：设置 → 连接 → 「切换」→ 本机模式。
@@ -245,9 +246,13 @@ cd android
 |---|---|
 | ![TV 首页](docs/images/tv-home.png) | ![TV 详情](docs/images/tv-detail.png) |
 
-| Android TV 播放 | 首次启动 |
+| Android TV 播放 | Android TV 分类浏览 |
 |---|---|
-| ![TV 播放](docs/images/tv-player.png) | ![TV 启动](docs/images/tv-onboarding.png) |
+| ![TV 播放](docs/images/tv-player.png) | ![TV 浏览](docs/images/tv-browse.png) |
+
+| Android 手机分类浏览 | 首次启动 |
+|---|---|
+| ![手机浏览](docs/images/phone-browse.png) | ![TV 启动](docs/images/tv-onboarding.png) |
 
 ### TV 交互
 

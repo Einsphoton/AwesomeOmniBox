@@ -79,7 +79,7 @@ fun TvTopNav(
             Text("AURORA TV", color = AuroraColors.Muted2, fontSize = 7.sp, letterSpacing = 2.sp)
         }
         Spacer(Modifier.width(44.dp))
-        listOf("home" to "首页", "search" to "搜索", "library" to "片库", "settings" to "设置").forEachIndexed { index, (route, label) ->
+        listOf("home" to "首页", "browse" to "浏览", "search" to "搜索", "library" to "片库", "settings" to "设置").forEachIndexed { index, (route, label) ->
             TvNavItem(label, current == route, if (index == 0) firstFocus else null) { onNavigate(route) }
             Spacer(Modifier.width(6.dp))
         }
@@ -153,9 +153,9 @@ fun TvPosterCard(
         ) {
             AuroraImage(
                 url = imageUrl(vod.vodPic, baseUrl, imageProxy),
-                contentDescription = vod.vodName,
+                contentDescription = vod.vodName.orEmpty(),
                 modifier = Modifier.fillMaxSize(),
-                fallbackText = vod.vodName,
+                fallbackText = vod.vodName.orEmpty(),
             )
             Box(
                 Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(

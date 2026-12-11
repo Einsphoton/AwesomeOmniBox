@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -69,6 +70,7 @@ private data class Tab(val route: String, val label: String, val icon: androidx.
 
 private val tabs = listOf(
     Tab("home", "首页", Icons.Rounded.Home),
+    Tab("browse", "浏览", Icons.Rounded.GridView),
     Tab("search", "搜索", Icons.Rounded.Search),
     Tab("library", "片库", Icons.Rounded.VideoLibrary),
     Tab("settings", "设置", Icons.Rounded.Settings),
@@ -90,7 +92,7 @@ private fun PhoneShell(viewModel: AppViewModel) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showBar = route in setOf("home", "search", "library", "settings")
+    val showBar = route in setOf("home", "browse", "search", "library", "settings")
 
     Scaffold(
         containerColor = AuroraColors.Background,
@@ -129,6 +131,7 @@ private fun PhoneShell(viewModel: AppViewModel) {
             modifier = Modifier.padding(padding),
         ) {
             composable("home") { PhoneHomeScreen(viewModel, nav) }
+            composable("browse") { PhoneBrowseScreen(viewModel, nav) }
             composable("search") { PhoneSearchScreen(viewModel, nav) }
             composable("library") { PhoneLibraryScreen(viewModel, nav) }
             composable("settings") { PhoneSettingsScreen(viewModel, nav) }

@@ -10,7 +10,10 @@ data class ApiEnvelope<T>(
 
 data class ApiError(val code: String? = null, val message: String? = null)
 
-data class Category(val typeId: String, val typeName: String)
+data class Category(
+    @SerializedName("type_id") val typeId: String = "",
+    @SerializedName("type_name") val typeName: String = "",
+)
 
 data class FilterOption(val name: String, val value: String)
 
