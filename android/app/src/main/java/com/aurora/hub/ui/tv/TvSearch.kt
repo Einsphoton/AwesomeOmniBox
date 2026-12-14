@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +52,8 @@ import com.aurora.hub.data.SearchAggregate
 import com.aurora.hub.ui.common.EmptyPane
 import com.aurora.hub.ui.common.LoadingPane
 import com.aurora.hub.ui.theme.AuroraColors
+import com.aurora.hub.ui.common.SearchFacetMenus
+import com.aurora.hub.ui.common.matchesSearchFacets
 import kotlinx.coroutines.delay
 
 private val tvHotSearches = listOf("沙丘", "繁花", "三体", "进击的巨人", "奥本海默", "庆余年", "鬼灭之刃")
@@ -62,7 +66,17 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     var query by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<SearchAggregate?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var activeSource by remember { mutableStateOf("all") }
+    var genre by remember { mutableStateOf("") }
+    var year by remember { mutableStateOf("") }
+    var area by remember { mutableStateOf("") }
+    fun selectSource(source: String) {
+        activeSource = source
+        genre = ""
+        year = ""
+        area = ""
+    }
 
     LaunchedEffect(Unit) {
         delay(300)
@@ -70,6 +84,10 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     }
 
     LaunchedEffect(query) {
+        selectSource("all")
+        result = null
+        error = null
+        loading = false
         val keyword = query.trim()
         if (keyword.isBlank()) {
             result = null
@@ -77,12 +95,16 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
         }
         delay(420)
         loading = true
-        viewModel.repository.search(keyword).onSuccess { result = it }
+        viewModel.repository.search(keyword).onSuccess { result = it }.onFailure { error = it.message }
         loading = false
     }
 
     val groups = (result?.results ?: emptyList()).filter { it.list.isNotEmpty() }
-    val shown = if (activeSource == "all") groups else groups.filter { it.sourceId == activeSource }
+    val selectedGroups = if (activeSource == "all") groups else groups.filter { it.sourceId == activeSource }
+    val facetItems = selectedGroups.flatMap { it.list }
+    val shown = selectedGroups.map { group ->
+        group.copy(list = group.list.filter { it.matchesSearchFacets(genre, year, area) })
+    }.filter { it.list.isNotEmpty() }
 
     Column(Modifier.fillMaxSize().background(AuroraColors.Background).padding(horizontal = 56.dp, vertical = 30.dp)) {
         TvTopNav(
@@ -127,37 +149,42 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
             LoadingPane("并发搜索中…")
             return@Column
         }
+        if (error != null) {
+            EmptyPane("搜索失败", error.orEmpty())
+            return@Column
+        }
         if (result != null && groups.isEmpty()) {
             EmptyPane("没有找到相关结果", "换个关键词，或在设置里开启更多片源的聚合搜索。")
             return@Column
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-            SearchTab("全部", groups.sumOf { it.list.size }, activeSource == "all") { activeSource = "all" }
-            groups.take(5).forEach { group ->
-                SearchTab(group.sourceName, group.list.size, activeSource == group.sourceId) { activeSource = group.sourceId }
+        if (groups.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                item { SearchTab("全部", groups.sumOf { it.list.size }, activeSource == "all") { selectSource("all") } }
+                items(groups, key = { it.sourceId }) { group ->
+                    SearchTab(group.sourceName, group.list.size, activeSource == group.sourceId) { selectSource(group.sourceId) }
+                }
             }
+            SearchFacetMenus(facetItems, genre, year, area, { genre = it }, { year = it }, { area = it })
+            if (shown.isEmpty()) EmptyPane("没有符合条件的影片", "可以清空筛选条件后再试。")
         }
-        shown.forEach { group ->
-            Text(
-                group.sourceName,
-                color = AuroraColors.Ink,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(group.list.take(18), key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                    TvPosterCard(
-                        vod = vod,
-                        baseUrl = base,
-                        imageProxy = state.settings.imageProxy,
-                        focused = false,
-                        onClick = {
-                            nav.navigate("detail/${Uri.encode(vod.sourceId ?: group.sourceId)}/${Uri.encode(vod.vodId)}")
-                        },
-                        onFocused = {},
-                        cardWidth = 132,
-                    )
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(shown, key = { it.sourceId }) { group ->
+                Column {
+                    Text(group.sourceName, color = AuroraColors.Ink, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(group.list, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                            TvPosterCard(
+                                vod = vod,
+                                baseUrl = base,
+                                imageProxy = state.settings.imageProxy,
+                                focused = false,
+                                onClick = { nav.navigate("detail/${Uri.encode(vod.sourceId ?: group.sourceId)}/${Uri.encode(vod.vodId)}") },
+                                onFocused = {},
+                                cardWidth = 132,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -167,12 +194,14 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
 
 @Composable
 private fun SearchTab(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Text(
         "$label $count",
-        color = if (active) AuroraColors.GoldInk else AuroraColors.Muted,
+        color = if (active || focused) AuroraColors.GoldInk else AuroraColors.InkDim,
         fontSize = 10.sp,
         modifier = Modifier
-            .background(if (active) AuroraColors.Gold else Color.White.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+            .onFocusChanged { focused = it.hasFocus }
+            .background(if (active || focused) AuroraColors.Gold else AuroraColors.SurfaceHigh, RoundedCornerShape(20.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )

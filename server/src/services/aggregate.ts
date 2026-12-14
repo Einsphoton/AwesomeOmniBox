@@ -11,6 +11,8 @@ import type {
   SearchSourceResult,
   VodItem,
 } from '../../../shared/api';
+import { load } from 'cheerio';
+import { matchesFacets, missingCategoryFilters } from '../../../shared/facets';
 import { config } from '../env';
 import { store } from '../store';
 import type { StoredSource } from '../types';
@@ -45,6 +47,14 @@ function decodeEntities(value: unknown): string {
     .replace(/&nbsp;/gi, ' ');
 }
 
+function summaryText(value: unknown): string {
+  const text = String(value ?? '');
+  if (!/<[a-z][^>]*>/i.test(text)) return decodeEntities(text).trim();
+  const document = load(text.replace(/<br\s*\/?\s*>|<\/(p|div)>/gi, '$&\n'), null, false);
+  document('script,style').remove();
+  return document.root().text().trim();
+}
+
 function normalizeVod(raw: any, source: StoredSource): VodItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const id = raw.vod_id ?? raw.id ?? raw.videoId ?? raw.video_id;
@@ -58,7 +68,8 @@ function normalizeVod(raw: any, source: StoredSource): VodItem | null {
     type_id: raw.type_id !== undefined ? String(raw.type_id) : '',
     type_name: decodeEntities(raw.type_name || raw.typeName || ''),
     vod_remarks: decodeEntities(raw.vod_remarks || raw.remarks || ''),
-    vod_year: raw.vod_year || raw.year || '',
+    vod_year: decodeEntities(raw.vod_year || raw.year || raw.releaseYear || ''),
+    vod_area: decodeEntities(raw.vod_area || raw.area || raw.region || raw.country || ''),
     vod_douban_score: raw.vod_douban_score || raw.score || '',
     source_id: source.id,
     source_name: source.name,
@@ -96,10 +107,15 @@ function normalizeHome(raw: any, source: StoredSource): HomePayload {
       if (backdrop) item.vod_backdrop = backdrop;
     }
   }
+  const rawFilters = payload.filters && typeof payload.filters === 'object' ? payload.filters : {};
+  const filters = Object.fromEntries(classList.map(({ type_id }: { type_id: string }) => {
+    const native = Array.isArray(rawFilters[type_id]) ? rawFilters[type_id] : [];
+    return [type_id, [...native, ...missingCategoryFilters(native, list)]];
+  }));
   return {
     class: classList,
     list,
-    filters: payload.filters && typeof payload.filters === 'object' ? payload.filters : undefined,
+    filters,
     banner,
   };
 }
@@ -185,10 +201,11 @@ export async function categoryList(
   filters: Record<string, string> = {},
 ): Promise<CategoryPayload> {
   const source = requireSource(sourceId);
+  const { _year = '', _area = '', ...nativeFilters } = filters || {};
   const outcome = await runSpider<any>(
     source,
     'category',
-    { categoryId, type_id: categoryId, page, filters, extend: filters },
+    { categoryId, type_id: categoryId, page, filters: nativeFilters, extend: nativeFilters },
     { from: 'web', sourceId },
     20_000,
   );
@@ -203,9 +220,9 @@ export async function categoryList(
     page: Number(payload.page) || page,
     pagecount: Number(payload.pagecount) || 0,
     total: Number(payload.total) || 0,
-    list: (Array.isArray(payload.list) ? payload.list : [])
+    list: ((Array.isArray(payload.list) ? payload.list : [])
       .map((item: any) => normalizeVod(item, source))
-      .filter(Boolean) as VodItem[],
+      .filter(Boolean) as VodItem[]).filter((vod) => matchesFacets(vod, _year, _area)),
   };
 }
 
@@ -254,7 +271,7 @@ export async function detail(sourceId: string, videoId: string): Promise<DetailV
 
   const data: DetailVod = {
     ...normalized,
-    vod_content: raw?.vod_content || raw?.content || raw?.description || '',
+    vod_content: summaryText(raw?.vod_content || raw?.content || raw?.description),
     vod_director: raw?.vod_director || raw?.director || '',
     vod_actor: raw?.vod_actor || raw?.actors || '',
     vod_area: raw?.vod_area || raw?.area || '',
@@ -354,9 +371,10 @@ export async function searchAll(keyword: string): Promise<SearchAggregate> {
         };
       }
       const payload: SearchPayload = outcome.data || {};
-      const list = (Array.isArray(payload.list) ? payload.list : [])
+      const items = (Array.isArray(payload.list) ? payload.list : [])
         .map((item: any) => normalizeVod(item, source))
         .filter(Boolean) as VodItem[];
+      const list = [...new Map(items.map((item) => [item.vod_id, item])).values()];
       return {
         sourceId: source.id,
         sourceName: source.name,

@@ -53,10 +53,13 @@ import androidx.navigation.NavHostController
 import com.aurora.hub.AppViewModel
 import com.aurora.hub.data.SearchAggregate
 import com.aurora.hub.data.VodItem
+import com.aurora.hub.ui.common.EmptyPane
 import com.aurora.hub.ui.common.ErrorPane
 import com.aurora.hub.ui.common.LoadingPane
 import com.aurora.hub.ui.common.VodPoster
 import com.aurora.hub.ui.theme.AuroraColors
+import com.aurora.hub.ui.common.SearchFacetMenus
+import com.aurora.hub.ui.common.matchesSearchFacets
 import kotlinx.coroutines.delay
 
 private val hotSearches = listOf("沙丘", "繁花", "三体", "进击的巨人", "奥本海默", "庆余年")
@@ -72,6 +75,15 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeSource by remember { mutableStateOf("all") }
+    var genre by remember { mutableStateOf("") }
+    var year by remember { mutableStateOf("") }
+    var area by remember { mutableStateOf("") }
+    fun selectSource(source: String) {
+        activeSource = source
+        genre = ""
+        year = ""
+        area = ""
+    }
     var recent by remember { mutableStateOf(recentStore.getString("list", "")?.split("|")?.filter { it.isNotBlank() } ?: emptyList()) }
 
     fun saveRecent(value: String) {
@@ -81,6 +93,8 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     }
 
     LaunchedEffect(query) {
+        selectSource("all")
+        result = null
         val keyword = query.trim()
         if (keyword.isBlank()) {
             result = null
@@ -101,7 +115,11 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     }
 
     val groups = (result?.results ?: emptyList()).filter { it.list.isNotEmpty() }
-    val shown = if (activeSource == "all") groups else groups.filter { it.sourceId == activeSource }
+    val selectedGroups = if (activeSource == "all") groups else groups.filter { it.sourceId == activeSource }
+    val facetItems = selectedGroups.flatMap { it.list }
+    val shown = selectedGroups.map { group ->
+        group.copy(list = group.list.filter { it.matchesSearchFacets(genre, year, area) })
+    }.filter { it.list.isNotEmpty() }
 
     LazyColumn(
         Modifier.fillMaxSize().background(AuroraColors.Background).statusBarsPadding(),
@@ -110,7 +128,6 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
         item {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                 Text("搜索", color = AuroraColors.Ink, fontSize = 28.sp, fontFamily = FontFamily.Serif)
-                Text("同时询问所有参与聚合搜索的片源", color = AuroraColors.Muted, fontSize = 9.5.sp)
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = query,
@@ -189,26 +206,29 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
         }
 
         when {
-            loading && result == null -> item { LoadingPane("并发搜索中…") }
+            loading && result == null -> item { LoadingPane("正在搜索片源…") }
             error != null -> item { ErrorPane(error ?: "搜索失败") }
             result != null && groups.isEmpty() -> item {
-                LoadingPane("没有找到相关结果")
+                EmptyPane("没有找到相关影片")
             }
             else -> {
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (groups.isNotEmpty()) {
-                            SearchChip("全部", groups.sumOf { it.list.size }, activeSource == "all") { activeSource = "all" }
-                            groups.forEach { group ->
-                                SearchChip(group.sourceName, group.list.size, activeSource == group.sourceId) {
-                                    activeSource = group.sourceId
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                item { SearchChip("全部", groups.sumOf { it.list.size }, activeSource == "all") { selectSource("all") } }
+                                items(groups, key = { it.sourceId }) { group ->
+                                    SearchChip(group.sourceName, group.list.size, activeSource == group.sourceId) {
+                                        selectSource(group.sourceId)
+                                    }
                                 }
                             }
+                            SearchFacetMenus(facetItems, genre, year, area, { genre = it }, { year = it }, { area = it })
                         }
                     }
+                }
+                if (groups.isNotEmpty() && shown.isEmpty()) {
+                    item { EmptyPane("没有符合条件的影片", "可以清空筛选条件后再试。") }
                 }
                 items(shown, key = { it.sourceId }) { group ->
                     Column(Modifier.padding(top = 8.dp)) {

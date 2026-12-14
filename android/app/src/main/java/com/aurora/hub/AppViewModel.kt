@@ -206,10 +206,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         episode: String,
         poster: String?,
         position: Long,
+        hls: Boolean,
         onDone: (Result<CastSendResult>) -> Unit,
     ) {
         viewModelScope.launch {
-            onDone(repository.castSend(targetId, url, headers, title, episode, poster, position))
+            onDone(repository.castSend(targetId, url, headers, title, episode, poster, position, hls))
         }
     }
 

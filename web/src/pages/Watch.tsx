@@ -1,3 +1,4 @@
+import { googleCast, prepareGoogleCast, type AirPlayVideo } from '../lib/cast';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Cast, ChevronRight, Link2, ListVideo, Radio, ShieldCheck, TriangleAlert } from 'lucide-react';
@@ -36,6 +37,9 @@ export default function WatchPage() {
   const [castTargets, setCastTargets] = useState<CastTarget[]>([]);
   const [castLoading, setCastLoading] = useState(false);
   const [casting, setCasting] = useState('');
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [castError, setCastError] = useState('');
+  const castVideo = useRef<AirPlayVideo | null>(null);
   const positionRef = useRef(0);
 
   const detailRef = useRef<DetailVod | null>(null);
@@ -137,12 +141,11 @@ export default function WatchPage() {
   const urls = payload?.urls || [];
   const activeUrl = urls[urlIndex]?.url || payload?.url || '';
   const isHls = useMemo(() => {
-    const probe = activeUrl || '';
-    return /\.m3u8(?:$|\?)/i.test(probe) || /m3u8/i.test(decodeURIComponent(probe)) || payload?.flag === 'hls';
+    return /m3u8/i.test(activeUrl) || payload?.flag === 'hls';
   }, [activeUrl, payload?.flag]);
 
   const headers = (payload?.header || payload?.headers || {}) as Record<string, string>;
-  const isDirectMedia = /\.(m3u8|mp4|flv|mkv|webm)(?:$|[?#])/i.test(activeUrl) || /m3u8/i.test(decodeURIComponent(activeUrl || ''));
+  const isDirectMedia = /\.(m3u8|mp4|flv|mkv|webm)(?:$|[?#])/i.test(activeUrl) || /m3u8/i.test(activeUrl);
   const parsePage = payload?.parse === 1 && !isDirectMedia;
   const playableUrl = parsePage ? '' : activeUrl;
   const streamSrc = playableUrl
@@ -183,19 +186,42 @@ export default function WatchPage() {
 
   const openCast = async () => {
     setCastOpen(true);
+    setCastError('');
+    void prepareGoogleCast().then(setGoogleAvailable);
     setCastLoading(true);
     try {
       setCastTargets(await api.castTargets());
     } catch (caught) {
-      notify((caught as Error).message, 'error');
+      setCastError((caught as Error).message);
       setCastTargets([]);
     } finally {
       setCastLoading(false);
     }
   };
 
+  function networkStream() {
+    const proxied = useProxy || Object.keys(headers).length > 0;
+    const hubReachable = !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+    return proxied && hubReachable ? new URL(proxyMediaUrl(playableUrl, headers), window.location.href).href : playableUrl;
+  }
+
+  const castWithGoogle = async () => {
+    setCasting('google');
+    setCastError('');
+    try {
+      await googleCast(networkStream(), detail?.vod_name || initialName, initialEp, isHls, positionRef.current);
+      castVideo.current?.pause();
+      setCastOpen(false);
+      notify('已发送到 Google Cast', 'success');
+    } catch (caught) {
+      setCastError(caught instanceof Error ? caught.message : '未能发起 Google Cast，请检查设备和媒体格式。');
+    } finally {
+      setCasting('');
+    }
+  };
+
   const castTo = async (target: CastTarget) => {
-    const direct = urls[urlIndex]?.url || payload?.url || '';
+    const direct = target.protocol === 'dlna' ? networkStream() : playableUrl;
     if (!direct) {
       notify('当前线路没有可投屏的直链', 'error');
       return;
@@ -210,8 +236,10 @@ export default function WatchPage() {
         episode: initialEp,
         poster: detail?.vod_pic,
         position: positionRef.current,
+        hls: isHls,
       });
-      notify(`已投屏到 ${target.name}，电视将直接连接片源`, 'success');
+      castVideo.current?.pause();
+      notify(`已发送到 ${target.name}`, 'success');
       setCastOpen(false);
     } catch (caught) {
       notify((caught as Error).message, 'error');
@@ -286,7 +314,12 @@ export default function WatchPage() {
             onProgress={onProgress}
             onEnded={onEnded}
             onNext={goNext}
-            onCast={playableUrl ? (position) => { positionRef.current = position; void openCast(); } : undefined}
+            onCast={playableUrl ? (position, video) => {
+              positionRef.current = position;
+              castVideo.current = video;
+              if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+              void openCast();
+            } : undefined}
           />
         ) : (
           <div className="watch__no-source">
@@ -405,38 +438,41 @@ export default function WatchPage() {
       <Modal
         open={castOpen}
         title="投屏到电视"
-        subtitle="电视会直接连接片源播放，不经过手机或电脑中转。"
+        subtitle="请让发送端与投屏设备连接同一局域网。"
         onClose={() => setCastOpen(false)}
         width="sm"
       >
-        {castLoading ? (
-          <div className="cast-empty"><span className="spinner" /> 正在搜索同一 Hub 下的电视…</div>
-        ) : castTargets.length === 0 ? (
+        <div className="cast-list">
+          {castVideo.current?.webkitShowPlaybackTargetPicker && (
+            <button type="button" className="cast-target" disabled={Boolean(casting)}
+              onClick={() => castVideo.current?.webkitShowPlaybackTargetPicker?.()}>
+              <Cast size={18} /><span><strong>AirPlay</strong><small>选择 Apple TV 或兼容设备</small></span><em>选择设备</em>
+            </button>
+          )}
+          {googleAvailable && (
+            <button type="button" className="cast-target" disabled={Boolean(casting)} onClick={() => { void castWithGoogle(); }}>
+              <Cast size={18} /><span><strong>Google Cast</strong><small>选择 Chromecast 或内置 Cast 的电视</small></span>
+              {casting === 'google' ? <span className="spinner" /> : <em>选择设备</em>}
+            </button>
+          )}
+          {castTargets.map((target) => (
+            <button key={target.id} type="button" className="cast-target" disabled={Boolean(casting)}
+              onClick={() => { void castTo(target); }}>
+              <Cast size={18} /><span><strong>{target.name}</strong><small>{target.protocol === 'dlna' ? 'DLNA · 内置接收器' : '极光影视 · APP 接收器'}</small></span>
+              {casting === target.id ? <span className="spinner" /> : <em>投屏</em>}
+            </button>
+          ))}
+        </div>
+        {castLoading && <div className="cast-empty"><span className="spinner" /> 正在搜索局域网设备…</div>}
+        {!castLoading && castTargets.length === 0 && (
           <div className="cast-empty">
-            <Radio size={26} />
-            <strong>没有发现在线电视</strong>
-            <p>请在 Android TV 上打开极光影视，并让电视与 Hub 连接到同一个网络。电视端会自动注册为投屏接收器。</p>
-          </div>
-        ) : (
-          <div className="cast-list">
-            {castTargets.map((target) => (
-              <button
-                key={target.id}
-                type="button"
-                className="cast-target"
-                disabled={Boolean(casting)}
-                onClick={() => { void castTo(target); }}
-              >
-                <Cast size={18} />
-                <span>
-                  <strong>{target.name}</strong>
-                  <small>{target.ip}:{target.port} · {target.platform}</small>
-                </span>
-                {casting === target.id ? <span className="spinner" /> : <em>投屏</em>}
-              </button>
-            ))}
+            <Radio size={25} />
+            <strong>没有发现 DLNA 或极光影视接收器</strong>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { void openCast(); }}>重新搜索</button>
           </div>
         )}
+        {castError && <p role="alert" className="collection__note">{castError}</p>}
+
       </Modal>
     </div>
   );

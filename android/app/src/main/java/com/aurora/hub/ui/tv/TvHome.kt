@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.core.animateFloatAsState
@@ -100,7 +101,8 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
         loading = false
     }
 
-    LaunchedEffect(hero) {
+    val hasHero = hero != null
+    LaunchedEffect(hasHero) {
         if (hero != null) {
             withFrameNanos { }
             withFrameNanos { }
@@ -148,19 +150,19 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.horizontalGradient(
-                        0f to Color(0xFA07080B),
-                        0.42f to Color(0xC807080B),
-                        0.72f to Color(0x6607080B),
-                        1f to Color(0xA007080B),
+                        0f to AuroraColors.Background.copy(alpha = 0.99f),
+                        0.40f to AuroraColors.Background.copy(alpha = 0.88f),
+                        0.83f to AuroraColors.Background.copy(alpha = 0.10f),
+                        1f to AuroraColors.Background.copy(alpha = 0.44f),
                     ),
                 ),
             )
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        0f to Color(0xAA07080B),
+                        0f to AuroraColors.Background.copy(alpha = 0.72f),
                         0.28f to Color.Transparent,
-                        0.62f to Color(0x6607080B),
+                        0.61f to AuroraColors.Background.copy(alpha = 0.54f),
                         1f to AuroraColors.Background,
                     ),
                 ),
@@ -184,12 +186,12 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                 else -> {
                     val vod = hero!!
                     Column(Modifier.fillMaxWidth(0.58f)) {
-                        TvSourceBadge(vod.sourceName ?: "AURORA SELECTION")
+                        vod.sourceName?.let { TvSourceBadge(it) }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             vod.vodName,
                             color = AuroraColors.Ink,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 44.sp,
                             lineHeight = 50.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -199,25 +201,19 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                         Spacer(Modifier.height(10.dp))
                         TvMetaRow(vod.year, vod.typeName, vod.score, vod.remarks)
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            vod.subtitle?.takeIf { it.isNotBlank() }?.let { "$it。来自「${vod.sourceName ?: "片源"}」的精选推荐。" }
-                                ?: "来自「${vod.sourceName ?: "片源"}」的精选推荐。用遥控器左右浏览，按确认进入详情。",
-                            color = AuroraColors.InkDim,
-                            fontSize = 11.5.sp,
-                            lineHeight = 20.sp,
-                            maxLines = 2,
-                        )
+                        vod.subtitle?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = AuroraColors.InkDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Spacer(Modifier.height(18.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TvActionButton(
-                                text = "查看并播放",
+                                text = "查看详情",
                                 icon = Icons.Rounded.PlayArrow,
-                                modifier = Modifier.focusRequester(playFocus),
+                                modifier = Modifier.focusRequester(playFocus).focusProperties { up = navFocus },
                                 onFocused = { focused -> if (focused) { stage = 1; Log.d("AuroraFocus", "hero button focused") } },
                             ) {
                                 nav.navigate("detail/${Uri.encode(vod.sourceId.orEmpty())}/${Uri.encode(vod.vodId)}")
                             }
-                            // Focus is requested on the play button via a wrapper below.
                         }
                     }
                 }
@@ -237,8 +233,6 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                     Column(Modifier.padding(top = 10.dp)) {
                         Row(Modifier.padding(horizontal = 56.dp), verticalAlignment = Alignment.Bottom) {
                             Column {
-                                Text("%02d / %s".format(sections.indexOf(section) + 1, section.source.group), color = AuroraColors.Muted2, fontSize = 7.5.sp, letterSpacing = 2.sp)
-                                Spacer(Modifier.height(3.dp))
                                 Text(section.source.name, color = AuroraColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }

@@ -51,13 +51,14 @@ import com.aurora.hub.ui.common.ErrorPane
 import com.aurora.hub.ui.common.LoadingPane
 import com.aurora.hub.ui.common.VodPoster
 import com.aurora.hub.ui.theme.AuroraColors
+import com.aurora.hub.ui.common.FacetMenu
 
 @Composable
 fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val proxy = state.settings.imageProxy
-    val sources = state.sources.filter { it.enabled }
+    val sources = state.sources.filter { it.enabled && !it.push }
 
     var sourceId by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<HomePayload?>(null) }
@@ -174,28 +175,21 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
 
             if (filterDefs.isNotEmpty()) {
                 item {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                        filterDefs.forEach { definition ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(definition.name, color = AuroraColors.Muted2, fontSize = 9.sp, modifier = Modifier.width(48.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item {
-                                        BrowseChip("全部", filterValues[definition.key].isNullOrBlank()) {
-                                            filterValues = filterValues - definition.key
-                                            page = 1
-                                        }
-                                    }
-                                    items(definition.value.orEmpty().filter { it.name != "全部" && it.value.isNotBlank() }, key = { "${definition.key}-${it.value}" }) { option ->
-                                        BrowseChip(option.name, filterValues[definition.key] == option.value) {
-                                            filterValues = filterValues + (definition.key to option.value)
-                                            page = 1
-                                        }
-                                    }
-                                }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filterDefs, key = { it.key }) { definition ->
+                            FacetMenu(definition.name, filterValues[definition.key].orEmpty(), definition.value.orEmpty()) { value ->
+                                filterValues = if (value.isEmpty()) filterValues - definition.key else filterValues + (definition.key to value)
+                                page = 1
                             }
                         }
                     }
                 }
+            }
+            if (filterValues["_year"] != null || filterValues["_area"] != null) {
+                item { Text("此片源按当前页筛选年份或地区", color = AuroraColors.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
             }
 
             if (loading) {
@@ -229,6 +223,8 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                         repeat(3 - row.size) { Spacer(Modifier.width(cardWidth.dp)) }
                     }
                 }
+            }
+            if (!loading && error == null && payload != null && (page > 1 || (payload?.pagecount ?: 0) > 1 || !payload?.list.isNullOrEmpty())) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),

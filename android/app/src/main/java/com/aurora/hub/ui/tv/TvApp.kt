@@ -108,7 +108,7 @@ private fun TvOnboarding(viewModel: AppViewModel, state: AppUiState) {
             .fillMaxSize()
             .background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xFF0B1412), AuroraColors.Background, AuroraColors.Background),
+                    listOf(AuroraColors.SurfaceHigh, AuroraColors.Background, AuroraColors.Background),
                 ),
             )
             .padding(horizontal = 72.dp, vertical = 56.dp),
@@ -116,26 +116,20 @@ private fun TvOnboarding(viewModel: AppViewModel, state: AppUiState) {
     ) {
         Column(Modifier.weight(1f)) {
             Box(
-                Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF161A20))
+                Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(AuroraColors.Surface)
                     .border(1.dp, AuroraColors.Gold.copy(alpha = 0.3f), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center,
             ) { Text("✦", color = AuroraColors.Gold, fontSize = 28.sp) }
             Spacer(Modifier.height(22.dp))
-            Text("极光影视", color = AuroraColors.Ink, fontSize = 54.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
-            Text("AURORA TV · MEDIA HUB", color = AuroraColors.Gold, fontSize = 10.sp, letterSpacing = 4.sp)
+            Text("极光影视", color = AuroraColors.Ink, fontSize = 54.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             Text(
-                "把散落的片源，收进一束光。\n选择数据来自手机本机，还是家里的 NAS。",
+                "选择在投影仪上运行片源，或连接家里的 NAS。",
                 color = AuroraColors.Muted,
                 fontSize = 14.sp,
                 lineHeight = 25.sp,
             )
-            Spacer(Modifier.height(34.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(AuroraColors.Ok))
-                Spacer(Modifier.width(9.dp))
-                Text("Android TV 7.0+ · 遥控器优化界面", color = AuroraColors.Muted2, fontSize = 10.sp)
-            }
+
         }
         Spacer(Modifier.width(80.dp))
         Column(Modifier.width(520.dp)) {

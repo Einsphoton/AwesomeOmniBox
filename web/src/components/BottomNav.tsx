@@ -1,8 +1,9 @@
 import { NavLink } from 'react-router-dom';
-import { Home, Library, Search, Settings } from 'lucide-react';
+import { Compass, Home, Library, Search, Settings } from 'lucide-react';
 
 const ITEMS = [
   { to: '/', label: '首页', icon: Home, end: true },
+  { to: '/browse', label: '浏览', icon: Compass },
   { to: '/search', label: '搜索', icon: Search },
   { to: '/library', label: '片库', icon: Library },
   { to: '/settings', label: '设置', icon: Settings },

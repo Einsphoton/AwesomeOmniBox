@@ -33,6 +33,7 @@ data class VodItem(
     @SerializedName("type_name") val typeName: String? = null,
     @SerializedName("vod_remarks") val remarks: String? = null,
     @SerializedName("vod_year") val year: String? = null,
+    @SerializedName("vod_area") val area: String? = null,
     @SerializedName("vod_douban_score") val score: String? = null,
     @SerializedName("vod_subtitle") val subtitle: String? = null,
     @SerializedName("source_id") val sourceId: String? = null,
@@ -73,6 +74,7 @@ data class DetailVod(
         typeName = typeName,
         remarks = remarks,
         year = year,
+        area = area,
         score = score,
         subtitle = subtitle,
         sourceId = sourceId,
@@ -289,6 +291,7 @@ data class CastTarget(
     val ip: String = "",
     val port: Int = 8898,
     val platform: String = "android-tv",
+    val protocol: String? = null,
     val lastSeen: String = "",
     val online: Boolean = true,
 )
@@ -314,4 +317,5 @@ data class CastSendBody(
     val episode: String = "",
     val poster: String = "",
     val position: Long = 0,
+    val hls: Boolean = false,
 )

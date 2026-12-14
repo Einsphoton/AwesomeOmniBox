@@ -6,7 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class AuroraRepository(
-    context: Context,
+    private val context: Context,
     private val settingsStore: SettingsStore,
     private val localEngine: LocalEngine,
 ) {
@@ -107,7 +107,15 @@ class AuroraRepository(
     suspend fun importRepo(repo: String, paths: List<String>): Result<ImportResult> =
         api().safe { importSources(mapOf("repo" to repo, "paths" to paths)) }
 
-    suspend fun castTargets(): Result<List<CastTarget>> = api().safe { castTargets() }
+    suspend fun castTargets(): Result<List<CastTarget>> {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        val lock = runCatching { wifi?.createMulticastLock("aurora-dlna")?.apply { acquire() } }.getOrNull()
+        return try {
+            api().safe { castTargets() }
+        } finally {
+            if (lock?.isHeld == true) lock.release()
+        }
+    }
 
     suspend fun registerCast(deviceId: String, name: String, ip: String, port: Int): Result<CastTarget> =
         api().safe {
@@ -125,6 +133,7 @@ class AuroraRepository(
         episode: String,
         poster: String?,
         position: Long,
+        hls: Boolean,
     ): Result<CastSendResult> =
         api().safe {
             castSend(
@@ -136,6 +145,7 @@ class AuroraRepository(
                     episode = episode,
                     poster = poster ?: "",
                     position = position,
+                    hls = hls,
                 ),
             )
         }

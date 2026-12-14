@@ -1,7 +1,7 @@
 // @name 荐片APP
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.1.2
+// @version 1.1.3
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/荐片.js
 /**
  * ============================================================================
@@ -269,6 +269,8 @@ const formatList = (data) => {
       vod_id: String(i.id),
       vod_name: i.title || '未知标题',
       vod_pic: getPicUrl(picPath),
+      vod_year: i.year || i.vod_year || '',
+      vod_area: i.area || i.vod_area || '',
       vod_remarks: i.mask || (i.score ? `评分:${i.score}` : '')
     };
   });
@@ -321,6 +323,8 @@ const getNetflixList = async (subType, page = 1) => {
       vod_id: (item.id || item._id?.$oid)?.toString() + '@netflix',
       vod_name: item.title,
       vod_pic: getPicUrl(item.tvimg || item.path),
+      vod_year: item.year || item.vod_year || '',
+      vod_area: item.area || item.vod_area || '',
       vod_remarks: (item.mask || '') + (item.score ? ` ⭐${item.score}` : '')
     }));
 

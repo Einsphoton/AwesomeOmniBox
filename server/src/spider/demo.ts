@@ -186,18 +186,15 @@ const CLASS = [
   { type_id: "demo", type_name: "技术演示" }
 ];
 
-const FILTERS = {
-  all: [
-    { key: "year", name: "年份", init: "", value: [
-      { name: "全部", value: "" }, { name: "2010 年代", value: "2010" },
-      { name: "2000 年代", value: "2000" }, { name: "2020 年代", value: "2020" }
-    ] }
-  ],
-  animation: [],
-  scifi: [],
-  drama: [],
-  demo: []
-};
+const FILTERS = Object.fromEntries(CLASS.map(function (category) {
+  const items = FILMS.filter(function (film) {
+    return category.type_id === "all" || film.type === category.type_id;
+  });
+  return [category.type_id, [
+    { key: "year", name: "年份", value: [...new Set(items.map(film => film.year))].sort().reverse().map(value => ({ name: value, value })) },
+    { key: "area", name: "地区", value: [...new Set(items.flatMap(film => film.area.split(" / ")))].map(value => ({ name: value, value })) }
+  ]];
+}));
 
 function toVod(film) {
   return {
@@ -208,14 +205,14 @@ function toVod(film) {
     type_name: film.genre.split(" / ")[0],
     vod_remarks: film.remarks,
     vod_year: film.year,
+    vod_area: film.area,
     vod_douban_score: film.score,
     vod_subtitle: film.en
   };
 }
 
 function matchFilter(film, filters) {
-  if (!filters || !filters.year) return true;
-  return String(film.year).slice(0, 3) === String(filters.year);
+  return (!filters.year || film.year === filters.year) && (!filters.area || film.area.split(" / ").includes(filters.area));
 }
 
 async function home() {

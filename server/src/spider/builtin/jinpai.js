@@ -1,7 +1,7 @@
 // @name 金牌
 // @author 梦
 // @description API 站：https://m.jiabaide.cn，支持首页、分类、搜索、详情与播放解析
-// @version 1.1.5
+// @version 1.1.6
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/金牌.js
 // @dependencies crypto-js
 
@@ -96,7 +96,8 @@ function mapVod(v = {}) {
     vod_name: String(v.vodName || ""),
     vod_pic: String(v.vodPic || ""),
     vod_remarks: [String(v.vodRemarks || "").trim(), String(v.vodDoubanScore || "").trim()].filter(Boolean).join("_"),
-    vod_year: year,
+    vod_year: v.vodYear || year,
+    vod_area: v.vodArea || v.area || "",
     type_id: String(v.typeId || ""),
     type_name: String(v.typeName || ""),
   };

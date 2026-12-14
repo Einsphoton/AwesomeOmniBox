@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, Filter, LayoutGrid, RotateCw } from 'lucide-react';
-import type { Category, CategoryPayload, FilterDef, HomePayload } from '../../../shared/api';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type { CategoryPayload, HomePayload } from '../../../shared/api';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
+import FacetSelect from '../components/FacetSelect';
 import Poster from '../components/Poster';
 import Empty from '../components/Empty';
 import Spinner from '../components/Spinner';
@@ -13,246 +14,119 @@ function readFilters(value: string | null): Record<string, string> {
   try {
     const parsed = JSON.parse(value);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-    );
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
   } catch {
     return {};
   }
 }
 
 export default function BrowsePage() {
-  const rawSourceId = useParams().sourceId || '';
-  const sourceId = (() => { try { return decodeURIComponent(rawSourceId); } catch { return rawSourceId; } })();
+  const { sourceId = '' } = useParams();
+  return <SourceBrowse key={sourceId} sourceId={sourceId} />;
+}
+
+function SourceBrowse({ sourceId }: { sourceId: string }) {
+  const { sources } = useApp();
   const [params, setParams] = useSearchParams();
-  const { sources, notify } = useApp();
-  const source = sources.find((item) => item.id === sourceId);
   const [home, setHome] = useState<HomePayload | null>(null);
-  const [categoryId, setCategoryId] = useState(params.get('category') || '');
-  const [filters, setFilters] = useState<Record<string, string>>(() => readFilters(params.get('filters')));
-  const [page, setPage] = useState(1);
   const [payload, setPayload] = useState<CategoryPayload | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const source = sources.find((item) => item.id === sourceId);
+  const requested = params.get('category');
+  const category = home?.class.find((item) => item.type_id === requested)
+    ?? home?.class.find((item) => item.type_id === 'all') ?? home?.class[0];
+  const categoryId = category?.type_id || '';
+  const raw = params.get('filters');
+  const filters = useMemo(() => readFilters(raw), [raw]);
+  const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
 
   useEffect(() => {
-    let alive = true;
-    setHome(null);
-    setCategoryId('');
-    setFilters(readFilters(params.get('filters')));
-    setPayload(null);
-    setPage(1);
+    let live = true;
     setError('');
-    setLoading(true);
-    if (!sourceId) {
-      setError('片源地址为空，请从侧栏重新选择。');
-      setLoading(false);
-      return () => { alive = false; };
-    }
-    if (sources.length > 0 && !source) {
-      setError('这个片源不存在或已被移除，请从左侧重新选择。');
-      setLoading(false);
-      return () => { alive = false; };
-    }
-    (async () => {
-      try {
-        const result = await api.home(sourceId, true);
-        if (!alive) return;
-        const section = result.sections[0];
-        if (section?.error) throw new Error(section.error);
-        const data = section?.data || { class: [], list: [] };
-        setHome(data);
-        const requested = params.get('category') || '';
-        const preferred = data.class.find((item) => item.type_id === requested);
-        setCategoryId(
-          preferred?.type_id
-            || (data.class.some((item) => item.type_id === 'all') ? 'all' : data.class[0]?.type_id || ''),
-        );
-      } catch (caught) {
-        if (!alive) return;
-        setError((caught as Error).message);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [sourceId, source?.id, sources.length]);
+    api.home(sourceId).then((result) => {
+      if (!live) return;
+      const section = result.sections[0];
+      if (section?.error) throw new Error(section.error);
+      setHome(section?.data ?? { class: [], list: [] });
+    }).catch((failure: Error) => { if (live) setError(failure.message); });
+    return () => { live = false; };
+  }, [sourceId, reload]);
 
   useEffect(() => {
     if (!categoryId) return;
-    let alive = true;
+    let live = true;
     setLoading(true);
-    (async () => {
-      try {
-        const result = await api.category(sourceId, categoryId, page, filters);
-        if (!alive) return;
-        setPayload(result);
-        setError('');
-      } catch (caught) {
-        if (!alive) return;
-        setError((caught as Error).message);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [sourceId, categoryId, page, filters]);
+    setError('');
+    api.category(sourceId, categoryId, page, filters).then((result) => {
+      if (live) setPayload(result);
+    }).catch((failure: Error) => {
+      if (live) setError(failure.message);
+    }).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [sourceId, categoryId, page, filters, reload]);
 
-  const activeCategory: Category | undefined = home?.class.find((item) => item.type_id === categoryId);
-  const filterDefs: FilterDef[] = (home?.filters?.[categoryId] as FilterDef[]) || [];
+  function update(nextCategory: string, nextFilters: Record<string, string>, nextPage = 1) {
+    const next = new URLSearchParams({ category: nextCategory });
+    const selected = Object.fromEntries(Object.entries(nextFilters).filter(([, value]) => value));
+    if (Object.keys(selected).length) next.set('filters', JSON.stringify(selected));
+    if (nextPage > 1) next.set('page', String(nextPage));
+    setParams(next);
+  }
 
-  const selectCategory = (id: string) => {
-    setCategoryId(id);
-    setPage(1);
-    setFilters({});
-    setParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('category', id);
-      next.delete('filters');
-      return next;
-    });
-  };
-
-  const setFilter = (key: string, value: string) => {
-    setFilters((prev) => {
-      const next = { ...prev, [key]: value };
-      setParams((current) => {
-        const query = new URLSearchParams(current);
-        query.set('category', categoryId);
-        query.set('filters', JSON.stringify(next));
-        return query;
-      });
-      return next;
-    });
-    setPage(1);
-  };
-
-  const title = source?.name || '片源';
-  const totalText = useMemo(() => {
-    if (!payload) return '';
-    if (payload.total) return `${payload.total} 部`;
-    return `${payload.list.length} 部`;
-  }, [payload]);
-
+  const currentPageFilter = Boolean(filters._area || filters._year);
+  const title = source?.name || '片源浏览';
   return (
-    <div className="browse-page">
-      <header className="browse-hero">
-        <div className="browse-hero__glow" />
-        <div className="browse-hero__content">
-          <Link to="/" className="back-link"><ArrowLeft size={15} /> 返回首页</Link>
-          <span className="eyebrow">{source?.group || 'SOURCE'} / BROWSE</span>
-          <h1>{title}</h1>
-          <p>{source?.description || '来自该片源的分类浏览。Aurora 会把分类与筛选条件原样传递给爬虫脚本。'}</p>
-          <div className="browse-hero__meta">
-            <span><LayoutGrid size={14} /> {totalText || '—'}</span>
-            <span>v{source?.version || '1.0.0'}</span>
-            <span className={source?.status?.ok === false ? 'is-bad' : 'is-good'}>
-              {source?.status?.ok === false ? '最近一次探测失败' : '片源已启用'}
-            </span>
-          </div>
+    <div className="browse-page collection">
+      <header className="collection__head">
+        <div><h1>浏览影片</h1><p>{title}{category && ` · ${category.type_name}`}</p></div>
+        <div className="collection__sources" aria-label="切换片源">
+          {sources.filter((item) => item.enabled && !item.push).map((item) => (
+            <Link key={item.id} to={`/browse/${encodeURIComponent(item.id)}`}
+              aria-current={item.id === sourceId ? 'page' : undefined}>{item.name}</Link>
+          ))}
         </div>
       </header>
 
-      <div className="browse-toolbar">
-        <div className="category-tabs">
-          {(home?.class || []).map((item) => (
-            <button
-              key={item.type_id}
-              type="button"
-              className={item.type_id === categoryId ? 'is-active' : ''}
-              onClick={() => selectCategory(item.type_id)}
-            >
-              {item.type_name}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="icon-btn" onClick={() => setPage(1)} aria-label="刷新">
-          <RotateCw size={16} />
-        </button>
-      </div>
-
-      {filterDefs.length > 0 && (
-        <div className="filters">
-          {filterDefs.map((def) => (
-            <div key={def.key} className="filters__row">
-              <span><Filter size={13} /> {def.name}</span>
-              <div className="filters__options">
-                <button
-                  type="button"
-                  className={!filters[def.key] ? 'is-active' : ''}
-                  onClick={() => setFilter(def.key, '')}
-                >
-                  全部
-                </button>
-                {(def.value || []).map((option) => (
-                  <button
-                    key={`${def.key}-${option.value}`}
-                    type="button"
-                    className={filters[def.key] === option.value ? 'is-active' : ''}
-                    onClick={() => setFilter(def.key, option.value)}
-                  >
-                    {option.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {loading && !payload ? (
-        <Spinner label="正在读取分类…" />
-      ) : error ? (
-        <Empty
-          title="这个片源暂时没有返回内容"
-          description={error}
-          action={{ label: '重试', onClick: () => setPage((value) => value) }}
-        />
-      ) : payload && payload.list.length > 0 ? (
+      {home && (
         <>
-          <div className="grid grid--posters">
-            {payload.list.map((vod, index) => (
-              <Poster key={`${vod.vod_id}-${index}`} vod={{ ...vod, source_id: sourceId, source_name: title }} />
-            ))}
+          <div className="category-tabs" aria-label="分类">
+            {home.class.map((item) => <button key={item.type_id} type="button"
+              className={item.type_id === categoryId ? 'is-active' : ''} aria-pressed={item.type_id === categoryId}
+              onClick={() => update(item.type_id, {})}>{item.type_name}</button>)}
           </div>
-          <div className="pager">
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              disabled={page <= 1}
-              onClick={() => {
-                setPage((value) => Math.max(1, value - 1));
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            >
-              <ChevronLeft size={15} /> 上一页
-            </button>
-            <span>
-              第 {payload.page} 页 {payload.pagecount ? `/ ${payload.pagecount}` : ''}
-            </span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              disabled={Boolean(payload.pagecount && page >= payload.pagecount)}
-              onClick={() => {
-                setPage((value) => value + 1);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            >
-              下一页 <ChevronRight size={15} />
-            </button>
+          <div className="collection__filters">
+            {(home.filters?.[categoryId] ?? []).map((definition) => <FacetSelect key={definition.key} label={definition.name}
+              options={definition.value ?? []} value={filters[definition.key] || ''}
+              onChange={(value) => update(categoryId, { ...filters, [definition.key]: value })} />)}
+            {Object.values(filters).some(Boolean) && <button type="button" className="btn btn--ghost btn--sm" onClick={() => update(categoryId, {})}>清空筛选</button>}
           </div>
         </>
+      )}
+
+      {currentPageFilter && <p className="collection__note">该片源的年份或地区筛选仅适用于当前页。</p>}
+      {error ? (
+        <Empty title="暂时无法读取片源" description={error} action={{ label: '重试', onClick: () => setReload(reload + 1) }} />
+      ) : !home || (categoryId && loading) ? (
+        <Spinner label="正在读取分类…" />
+      ) : payload?.list.length ? (
+        <div className="grid grid--posters">
+          {payload.list.map((vod, index) => <Poster key={`${vod.vod_id}-${index}`} vod={{ ...vod, source_id: sourceId, source_name: title }} />)}
+        </div>
       ) : (
-        <Empty
-          title={activeCategory ? `「${activeCategory.type_name}」还没有内容` : '没有分类数据'}
-          description="这个片源可能没有实现 category()，或者筛选条件太窄。回到首页看看推荐，或换一个分类。"
-          action={{ label: '返回首页', to: '/' }}
-        />
+        <Empty title={category ? '这一页没有符合条件的影片' : '片源暂无分类'} />
+      )}
+
+      {!loading && !error && payload && (page > 1 || payload.pagecount > 1 || payload.list.length > 0) && (
+        <div className="pager">
+          <button type="button" className="btn btn--ghost btn--sm" disabled={page <= 1}
+            onClick={() => update(categoryId, filters, page - 1)}><ChevronLeft size={16} />上一页</button>
+          <span>第 {page} 页{payload.pagecount ? ` / ${payload.pagecount}` : ''}</span>
+          <button type="button" className="btn btn--ghost btn--sm"
+            disabled={payload.pagecount > 0 ? page >= payload.pagecount : !payload.list.length && !currentPageFilter}
+            onClick={() => update(categoryId, filters, page + 1)}>下一页<ChevronRight size={16} /></button>
+        </div>
       )}
     </div>
   );

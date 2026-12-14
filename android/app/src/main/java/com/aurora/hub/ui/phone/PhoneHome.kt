@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -110,9 +111,24 @@ fun PhoneHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                 if (featured.isNotEmpty()) {
                     item { HeroPager(featured, base, proxy) { vod -> openDetail(nav, vod) } }
                 }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(AuroraColors.Surface)
+                            .clickable { nav.navigate("browse") }.padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.GridView, null, tint = AuroraColors.Gold)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text("浏览影片", color = AuroraColors.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("按分类、年份和地区找片", color = AuroraColors.Muted, fontSize = 12.sp)
+                        }
+                        Text("›", color = AuroraColors.Gold, fontSize = 24.sp)
+                    }
+                }
                 if (history.isNotEmpty()) {
                     item {
-                        SectionHeader("继续观看", "CONTINUE", null)
+                        SectionHeader("继续观看", "", null)
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -135,17 +151,7 @@ fun PhoneHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                         )
                     }
                 }
-                item {
-                    Column(Modifier.padding(18.dp)) {
-                        Text("AURORA HUB", color = AuroraColors.Gold, fontSize = 9.sp, letterSpacing = 3.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "${sections.size} 个来源 · 数据实时聚合 · 不存储任何视频文件",
-                            color = AuroraColors.Muted2,
-                            fontSize = 9.sp,
-                        )
-                    }
-                }
+
             }
         }
     }
@@ -202,7 +208,7 @@ private fun HomeHeader(
 @OptIn(ExperimentalFoundationApi::class)
 private fun HeroPager(items: List<VodItem>, base: String?, proxy: Boolean, onClick: (VodItem) -> Unit) {
     val pager = rememberPagerState(pageCount = { items.size })
-    Box(Modifier.fillMaxWidth().height(455.dp)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(365.dp).clip(RoundedCornerShape(24.dp))) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             val vod = items[page]
             Box(Modifier.fillMaxSize().clickable { onClick(vod) }) {
@@ -218,8 +224,8 @@ private fun HeroPager(items: List<VodItem>, base: String?, proxy: Boolean, onCli
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.45f to Color(0x2207080B),
-                                0.78f to Color(0xEE07080B),
+                                0.40f to AuroraColors.Background.copy(alpha = 0.16f),
+                                0.78f to AuroraColors.Background.copy(alpha = 0.92f),
                                 1f to AuroraColors.Background,
                             ),
                         ),
@@ -230,17 +236,16 @@ private fun HeroPager(items: List<VodItem>, base: String?, proxy: Boolean, onCli
                         .padding(horizontal = 20.dp, vertical = 26.dp),
                 ) {
                     Text(
-                        vod.sourceName?.uppercase() ?: "AURORA SELECTION",
+                        vod.sourceName.orEmpty(),
                         color = AuroraColors.GoldLight,
-                        fontSize = 8.5.sp,
-                        letterSpacing = 2.sp,
+                        fontSize = 12.sp,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         vod.vodName,
                         color = AuroraColors.Ink,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 40.sp,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 34.sp,
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 44.sp,
                         maxLines = 2,
@@ -271,16 +276,7 @@ private fun HeroPager(items: List<VodItem>, base: String?, proxy: Boolean, onCli
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, tint = AuroraColors.GoldInk, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("播放", color = AuroraColors.GoldInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .clickable { onClick(vod) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                        ) {
-                            Text("详情", color = AuroraColors.InkDim, fontSize = 12.sp)
+                            Text("查看详情", color = AuroraColors.GoldInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -314,7 +310,7 @@ private fun SectionHeader(title: String, eyebrow: String, onMore: (() -> Unit)?)
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(eyebrow, color = AuroraColors.Muted2, fontSize = 8.sp, letterSpacing = 2.sp)
+            if (eyebrow.isNotBlank()) Text(eyebrow, color = AuroraColors.Muted2, fontSize = 8.sp, letterSpacing = 2.sp)
             Spacer(Modifier.height(4.dp))
             Text(title, color = AuroraColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }

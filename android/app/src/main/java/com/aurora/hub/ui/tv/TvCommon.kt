@@ -68,7 +68,7 @@ fun TvTopNav(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFF151920)),
+            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(AuroraColors.SurfaceHigh),
             contentAlignment = Alignment.Center,
         ) {
             Text("✦", color = AuroraColors.Gold, fontSize = 20.sp)
@@ -76,7 +76,6 @@ fun TvTopNav(
         Spacer(Modifier.width(12.dp))
         Column {
             Text("极光影视", color = AuroraColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-            Text("AURORA TV", color = AuroraColors.Muted2, fontSize = 7.sp, letterSpacing = 2.sp)
         }
         Spacer(Modifier.width(44.dp))
         listOf("home" to "首页", "browse" to "浏览", "search" to "搜索", "library" to "片库", "settings" to "设置").forEachIndexed { index, (route, label) ->

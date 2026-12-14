@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
+import { discoverDlna, playDlna } from './dlna';
 import type { CastPlayPayload, CastSendResult, CastTarget } from '../../../shared/api';
 
 interface CastDevice {
@@ -41,6 +42,7 @@ function toTarget(device: CastDevice): CastTarget {
     ip: device.ip,
     port: device.port,
     platform: device.platform,
+    protocol: 'aurora',
     lastSeen: new Date(device.lastSeen).toISOString(),
     online: online(device),
   };
@@ -76,17 +78,19 @@ export function unregisterCastDevice(id: string): void {
   devices.delete(id);
 }
 
-export function listCastTargets(): CastTarget[] {
+export async function listCastTargets(refresh = false): Promise<CastTarget[]> {
   for (const [id, device] of devices) {
     if (!online(device)) devices.delete(id);
   }
-  return [...devices.values()]
+  const aurora = [...devices.values()]
     .filter((device) => device.ip !== '127.0.0.1' && device.ip !== 'localhost')
     .sort((a, b) => b.lastSeen - a.lastSeen)
     .map(toTarget);
+  return [...aurora, ...await discoverDlna(refresh)];
 }
 
 export async function sendCast(targetId: string, payload: CastPlayPayload): Promise<CastSendResult> {
+  if (targetId.startsWith('dlna-')) return playDlna(targetId, payload);
   const device = devices.get(targetId);
   if (!device) throw new Error('电视不在线，请确认电视端已打开极光影视');
   if (!online(device)) {

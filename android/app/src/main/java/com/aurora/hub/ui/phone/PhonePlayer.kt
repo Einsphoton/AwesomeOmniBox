@@ -2,6 +2,10 @@ package com.aurora.hub.ui.phone
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.util.Base64
 import android.content.pm.ActivityInfo
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -42,6 +46,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -108,6 +113,16 @@ fun PhonePlayerScreen(viewModel: AppViewModel, nav: NavHostController) {
     var castTargets by remember { mutableStateOf<List<CastTarget>>(emptyList()) }
     var castLoading by remember { mutableStateOf(false) }
     var castBusy by remember { mutableStateOf(false) }
+    var castError by remember { mutableStateOf<String?>(null) }
+    fun refreshCastTargets() {
+        castError = null
+        castLoading = true
+        viewModel.castTargets { result ->
+            castLoading = false
+            castTargets = result.getOrNull().orEmpty()
+            castError = result.exceptionOrNull()?.message
+        }
+    }
     var didSeek by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -273,14 +288,7 @@ fun PhonePlayerScreen(viewModel: AppViewModel, nav: NavHostController) {
                     }
                     IconButton(onClick = {
                         showCast = true
-                        castLoading = true
-                        viewModel.castTargets { result ->
-                            castLoading = false
-                            castTargets = result.getOrNull().orEmpty()
-                            if (result.isFailure) {
-                                android.widget.Toast.makeText(context, result.exceptionOrNull()?.message ?: "搜索电视失败", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        refreshCastTargets()
                     }) {
                         Icon(Icons.Rounded.Cast, "投屏", tint = Color.White)
                     }
@@ -371,11 +379,23 @@ fun PhonePlayerScreen(viewModel: AppViewModel, nav: NavHostController) {
             Column(Modifier.padding(horizontal = 18.dp).navigationBarsPadding()) {
                 Text("投屏到电视", color = AuroraColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "电视会直接连接片源播放，不经过手机中转。",
+                    "请让手机和接收设备连接同一网络。",
                     color = AuroraColors.Muted2,
                     fontSize = 9.sp,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                 )
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                        showCast = false
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        castError = "此设备没有系统投屏入口，请从快捷设置检查是否支持无线显示。"
+                    }
+                }) {
+                    Icon(Icons.Rounded.Cast, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("系统投屏 / 无线显示", fontSize = 14.sp)
+                }
                 if (castLoading) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(color = AuroraColors.Gold, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
@@ -384,35 +404,47 @@ fun PhonePlayerScreen(viewModel: AppViewModel, nav: NavHostController) {
                     }
                 } else if (castTargets.isEmpty()) {
                     Text(
-                        "没有发现在线电视。请先在 Android TV 上打开极光影视，并确保电视与 Hub 在同一网络。",
+                        "没有发现 DLNA 或极光影视接收器。",
                         color = AuroraColors.Muted2,
                         fontSize = 10.sp,
                         lineHeight = 17.sp,
                     )
                 } else {
-                    castTargets.forEach { target ->
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                      items(castTargets, key = { it.id }) { target ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(9.dp))
                                 .clickable(enabled = !castBusy) {
                                     val direct = activeUrl ?: return@clickable
+                                    val hls = playData?.play?.flag == "hls" || direct.contains(".m3u8", ignoreCase = true)
+                                    val hub = viewModel.repository.baseUrl.orEmpty()
+                                    val lanMedia = if (target.protocol == "dlna" && headers.isNotEmpty() &&
+                                        hub.isNotBlank() && Uri.parse(hub).host !in setOf("localhost", "127.0.0.1", "::1")
+                                    ) {
+                                        val encoded = Base64.encodeToString(com.google.gson.Gson().toJson(headers).toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+                                        "${hub.trimEnd('/')}/api/proxy?url=${Uri.encode(direct)}&h=${Uri.encode(encoded)}"
+                                    } else direct
                                     castBusy = true
+                                    castError = null
                                     viewModel.castSend(
                                         targetId = target.id,
-                                        url = direct,
+                                        url = lanMedia,
                                         headers = headers,
                                         title = session.detail.vodName,
                                         episode = session.episodeName,
                                         poster = session.detail.vodPic,
                                         position = position,
+                                        hls = hls,
                                     ) { result ->
                                         castBusy = false
                                         result.onSuccess {
+                                            player?.pause()
                                             showCast = false
                                             android.widget.Toast.makeText(context, "已投屏到 ${target.name}", android.widget.Toast.LENGTH_SHORT).show()
                                         }.onFailure {
-                                            android.widget.Toast.makeText(context, it.message ?: "投屏失败", android.widget.Toast.LENGTH_SHORT).show()
+                                            castError = it.message ?: "投屏失败"
                                         }
                                     }
                                 }
@@ -423,12 +455,15 @@ fun PhonePlayerScreen(viewModel: AppViewModel, nav: NavHostController) {
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(target.name, color = AuroraColors.Ink, fontSize = 12.sp)
-                                Text("${target.ip}:${target.port}", color = AuroraColors.Muted2, fontSize = 8.5.sp)
+                                Text(if (target.protocol == "dlna") "DLNA · 内置接收器" else "极光影视 · APP 接收器", color = AuroraColors.Muted, fontSize = 11.sp)
                             }
                             Text(if (castBusy) "发送中…" else "投屏", color = AuroraColors.GoldLight, fontSize = 10.sp)
                         }
                     }
                 }
+                }
+                if (!castLoading && !castBusy) TextButton(onClick = { refreshCastTargets() }) { Text("重新搜索") }
+                castError?.let { Text(it, color = AuroraColors.Danger, fontSize = 12.sp) }
                 Spacer(Modifier.height(16.dp))
             }
         }

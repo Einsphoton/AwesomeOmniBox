@@ -50,13 +50,14 @@ import com.aurora.hub.data.HomePayload
 import com.aurora.hub.ui.common.AuroraImage
 import com.aurora.hub.ui.common.imageUrl
 import com.aurora.hub.ui.theme.AuroraColors
+import com.aurora.hub.ui.common.FacetMenu
 
 @Composable
 fun TvBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val proxy = state.settings.imageProxy
-    val sources = state.sources.filter { it.enabled }
+    val sources = state.sources.filter { it.enabled && !it.push }
 
     var sourceId by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<HomePayload?>(null) }
@@ -159,32 +160,18 @@ fun TvBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
         }
 
         if (filterDefs.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                filterDefs.forEachIndexed { groupIndex, definition ->
-                    if (groupIndex > 0) {
-                        item(key = "gap-${definition.key}") { Spacer(Modifier.width(10.dp)) }
-                    }
-                    item(key = "label-${definition.key}") {
-                        Text(definition.name.orEmpty(), color = AuroraColors.Muted2, fontSize = 8.sp, modifier = Modifier.padding(top = 7.dp))
-                    }
-                    item(key = "all-${definition.key}") {
-                        TvBrowseChip("全部", filterValues[definition.key].isNullOrBlank()) {
-                            filterValues = filterValues - definition.key
-                            page = 1
-                        }
-                    }
-                    items(
-                        definition.value.orEmpty().filter { it.name != "全部" && it.value.isNotBlank() },
-                        key = { "${definition.key}-${it.value}" },
-                    ) { option ->
-                        TvBrowseChip(option.name.orEmpty(), filterValues[definition.key] == option.value) {
-                            filterValues = filterValues + (definition.key to option.value)
-                            page = 1
-                        }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filterDefs, key = { it.key }) { definition ->
+                    FacetMenu(definition.name, filterValues[definition.key].orEmpty(), definition.value.orEmpty()) { value ->
+                        filterValues = if (value.isEmpty()) filterValues - definition.key else filterValues + (definition.key to value)
+                        page = 1
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+        if (filterValues["_year"] != null || filterValues["_area"] != null) {
+            Text("此片源按当前页筛选年份或地区", color = AuroraColors.Muted, fontSize = 11.sp)
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -220,7 +207,7 @@ fun TvBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
             }
         }
 
-        if (payload != null && !payload!!.list.isNullOrEmpty()) {
+        if (!loading && error == null && payload != null && (page > 1 || (payload?.pagecount ?: 0) > 1 || !payload?.list.isNullOrEmpty())) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvBrowseChip("上一页", false) { if (page > 1) page -= 1 }
                 Text(

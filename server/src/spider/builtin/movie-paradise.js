@@ -1,7 +1,7 @@
 // @name 电影天堂
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.0.6
+// @version 1.0.7
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/电影天堂.js
 const OmniBox = require("omnibox_sdk");
 
@@ -347,6 +347,7 @@ function formatVideos(list) {
                 type_id: String(item.type_id || item.TypeID || ""),
                 type_name: String(item.type_name || item.TypeName || ""),
                 vod_year: String(item.vod_year || item.VodYear || ""),
+                vod_area: String(item.vod_area || item.VodArea || ""),
                 vod_remarks: String(item.vod_remarks || item.VodRemarks || ""),
                 vod_time: String(item.vod_time || item.VodTime || ""),
                 vod_play_from: vodPlayFrom,
@@ -986,11 +987,16 @@ async function search(params) {
         OmniBox.log("info", `搜索视频: keyword=${keyword}, page=${page}`);
         const response = await requestSiteAPI({ ac: "list", wd: keyword, pg: String(page) });
         let videos = formatVideos(response.list || []);
-        if (videos.length > 0 && (!videos[0].vod_pic || videos[0].vod_pic === "")) {
+        if (videos.length > 0 && videos.some((video) => !video.vod_pic || !video.vod_year || !video.vod_area)) {
             try {
                 const videoIDs = videos.map((v) => v.vod_id);
                 const detailResponse = await requestSiteAPI({ ac: "detail", ids: videoIDs.join(",") });
-                videos = formatVideos(detailResponse.list || []);
+                const byId = new Map(formatVideos(detailResponse.list || []).map((video) => [video.vod_id, video]));
+                videos = videos.map((video) => {
+                    const metadata = byId.get(video.vod_id);
+                    if (!metadata) return video;
+                    return { ...video, vod_pic: video.vod_pic || metadata.vod_pic, vod_year: video.vod_year || metadata.vod_year, vod_area: video.vod_area || metadata.vod_area };
+                });
             } catch (error) {
                 OmniBox.log("warn", `获取搜索结果详情失败: ${error.message}`);
             }

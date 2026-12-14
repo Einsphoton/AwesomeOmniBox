@@ -43,6 +43,16 @@ describe('inline OmniBox runner', () => {
     expect(outcome.data.list).toHaveLength(8);
   });
 
+  it('combines year and region in categories and exposes both in search results', async () => {
+    const context = { from: 'web' as const, sourceId: 'demo' };
+    const category = await runInlineSpider<any>(source, 'category', {
+      categoryId: 'all', filters: { year: '2012', area: '荷兰' },
+    }, context, 5000);
+    expect(category.data.list.map((item: any) => item.vod_name)).toEqual(['钢铁之泪']);
+    const search = await runInlineSpider<any>(source, 'search', { keyword: '钢铁之泪' }, context, 5000);
+    expect(search.data.list).toEqual([expect.objectContaining({ vod_year: '2012', vod_area: '荷兰' })]);
+  });
+
   it('runs detail and play end to end', async () => {
     const detail = await runInlineSpider<any>(
       source,

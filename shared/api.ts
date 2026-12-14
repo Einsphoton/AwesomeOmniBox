@@ -42,6 +42,7 @@ export interface VodItem {
   type_name?: string;
   vod_remarks?: string;
   vod_year?: string;
+  vod_area?: string;
   vod_douban_score?: string;
   vod_subtitle?: string;
   vod_tag?: string;
@@ -73,7 +74,6 @@ export interface DetailVod extends VodItem {
   vod_content?: string;
   vod_director?: string;
   vod_actor?: string;
-  vod_area?: string;
   vod_lang?: string;
   vod_play_sources?: PlaySource[];
 }
@@ -316,6 +316,7 @@ export interface CastTarget {
   ip: string;
   port: number;
   platform: string;
+  protocol?: 'aurora' | 'dlna';
   lastSeen: string;
   online: boolean;
 }
@@ -327,6 +328,7 @@ export interface CastPlayPayload {
   episode?: string;
   poster?: string;
   position?: number;
+  hls?: boolean;
 }
 
 export interface CastSendResult {

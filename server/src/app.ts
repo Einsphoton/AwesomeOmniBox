@@ -116,7 +116,7 @@ export function createApp() {
     return okJson(c, rest);
   });
 
-  app.get('/api/cast/targets', (c) => okJson(c, listCastTargets()));
+  app.get('/api/cast/targets', async (c) => okJson(c, await listCastTargets(c.req.query('refresh') === '1')));
 
   app.post('/api/cast/register', async (c) => {
     const body = await c.req.json().catch(() => ({}));
@@ -149,6 +149,7 @@ export function createApp() {
       episode: body.episode ? String(body.episode) : undefined,
       poster: body.poster ? String(body.poster) : undefined,
       position: Number(body.position || 0),
+      hls: body.hls === true,
     }));
   });
 

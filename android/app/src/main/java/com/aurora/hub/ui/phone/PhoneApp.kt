@@ -98,7 +98,7 @@ private fun PhoneShell(viewModel: AppViewModel) {
         containerColor = AuroraColors.Background,
         bottomBar = {
             if (showBar) {
-                NavigationBar(containerColor = Color(0xF20E1117), tonalElevation = 0.dp) {
+                NavigationBar(containerColor = AuroraColors.Surface, tonalElevation = 0.dp) {
                     tabs.forEach { tab ->
                         val selected = route == tab.route
                         NavigationBarItem(
@@ -111,7 +111,7 @@ private fun PhoneShell(viewModel: AppViewModel) {
                                 }
                             },
                             icon = { Icon(tab.icon, tab.label, modifier = Modifier.size(21.dp)) },
-                            label = { Text(tab.label, fontSize = 10.sp) },
+                            label = { Text(tab.label, fontSize = 11.sp) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = AuroraColors.GoldLight,
                                 selectedTextColor = AuroraColors.GoldLight,

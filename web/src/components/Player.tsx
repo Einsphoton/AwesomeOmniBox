@@ -17,7 +17,7 @@ interface PlayerProps {
   onProgress?: (position: number, duration: number) => void;
   onEnded?: () => void;
   onNext?: () => void;
-  onCast?: (position: number) => void;
+  onCast?: (position: number, video: HTMLVideoElement | null) => void;
 }
 
 export default function Player({
@@ -79,7 +79,7 @@ export default function Player({
     }
 
     let attachedHls = false;
-    if (isHls && Hls.isSupported()) {
+    if (isHls && !video.canPlayType('application/vnd.apple.mpegurl') && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
@@ -406,7 +406,7 @@ export default function Player({
 
           <div className="player__controls-right">
             {onCast && (
-              <button type="button" className="pbtn pbtn--small" onClick={() => onCast(current)} title="投屏到电视">
+              <button type="button" className="pbtn pbtn--small" onClick={() => onCast(videoRef.current?.currentTime ?? current, videoRef.current)} title="投屏到电视">
                 <Cast size={17} />
               </button>
             )}

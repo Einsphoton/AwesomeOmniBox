@@ -2,7 +2,7 @@
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
 // @dependencies: axios, crypto-js
-// @version 1.0.3
+// @version 1.0.4
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/热播.js
 
 /**
@@ -164,7 +164,8 @@ function formatVideoList(videos) {
     vod_name: vod.vod_name || "",
     vod_pic: vod.vod_pic || vod.vod_pic_thumb || "",
     vod_remarks: vod.vod_remarks || "",
-    vod_year: vod.tag || "",
+    vod_year: vod.vod_year || vod.year || vod.tag || "",
+    vod_area: vod.vod_area || vod.area || vod.region || "",
   }));
 }
 

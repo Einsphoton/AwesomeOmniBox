@@ -80,7 +80,7 @@ interface HubApi {
     @POST("api/favorites")
     suspend fun toggleFavorite(@Body body: FavoriteRequest): ApiEnvelope<ToggleFavoriteResult>
 
-    @GET("api/cast/targets")
+    @GET("api/cast/targets?refresh=1")
     suspend fun castTargets(): ApiEnvelope<List<CastTarget>>
 
     @POST("api/cast/register")

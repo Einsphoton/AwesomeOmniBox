@@ -68,14 +68,12 @@ curl -X POST http://127.0.0.1:8080/api/sources/import \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/cast/targets` | 当前在线的电视（90 秒内有心跳） |
+| GET | `/api/cast/targets` | 在线的极光影视接收器和局域网发现的 DLNA 设备。使用 `?refresh=1` 重新发现。 |
 | POST | `/api/cast/register` | 电视注册：`{deviceId,name,ip,port,platform}`，15 秒一次心跳 |
 | POST | `/api/cast/unregister` | `{deviceId}` |
-| POST | `/api/cast/send` | `{targetId,url,headers,title,episode,poster,position}` |
+| POST | `/api/cast/send` | `{targetId,url,headers,title,episode,poster,position,hls}` |
 
-`/api/cast/send` 的 `url` 必须是发送端已经解析出的**媒体直链**。Hub 只把这条 JSON
-控制命令转发给电视（局域网 HTTP），随后由电视的 ExoPlayer 直接拉流；媒体数据
-不经过 Hub 或发送端。目标地址必须是私有 IPv4，避免被当作任意代理使用。
+`/api/cast/send` 接受接收端可访问的 HTTP(S) 媒体地址。极光影视接收器支持传入原始请求头，由电视端的 ExoPlayer 拉流。DLNA 通过 AVTransport 发送媒体地址和播放命令，发送端可以使用 Hub 的媒体代理保留片源所需的请求头。位置以秒为单位，DLNA 接收器需要支持 Seek 才能从指定位置播放。
 
 ## 片库
 

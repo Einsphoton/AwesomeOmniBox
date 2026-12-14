@@ -116,18 +116,11 @@ export default function HomePage() {
   return (
     <div className="home">
       {home && home.featured.length > 0 ? (
-        <Hero
-          items={home.featured}
-          stats={{
-            sources: sources.filter((source) => source.enabled).length,
-            titles: sections.reduce((sum, section) => sum + section.data.list.length, 0),
-          }}
-        />
+        <Hero items={home.featured} />
       ) : (
         <div className="home__fallback-hero">
-          <span><Sparkles size={16} /> AURORA</span>
-          <h1>把散落的片源，收进一束光。</h1>
-          <p>添加一个片源仓库，极光会把首页、分类、搜索与播放整理成同一种体验。</p>
+          <h1>发现电影和剧集</h1>
+          <p>添加片源后，就可以按分类浏览和搜索。</p>
           <Link to="/settings" className="btn btn--primary">
             <Plus size={17} /> 添加第一个片源
           </Link>
@@ -138,23 +131,22 @@ export default function HomePage() {
         {sections.length > 0 && <ExploreBar sections={sections} />}
 
         {history.length > 0 && (
-          <Row title="继续观看" eyebrow="CONTINUE WATCHING" moreHref="/library" moreLabel="全部记录">
+          <Row title="继续观看" moreHref="/library" moreLabel="全部记录">
             {history.map((item) => (
               <HistoryCard key={item.key} item={item} />
             ))}
           </Row>
         )}
 
-        {sections.map((section, index) => (
+        {sections.map((section) => (
           <Row
             key={section.source.id}
             title={section.source.name}
-            eyebrow={`${String(index + 1).padStart(2, '0')} / ${section.source.group}`}
             moreHref={`/browse/${encodeURIComponent(section.source.id)}`}
             moreLabel="进入片源"
           >
             {section.data.list.slice(0, 18).map((vod, itemIndex) => (
-              <Poster key={`${vod.source_id}-${vod.vod_id}-${itemIndex}`} vod={vod} rank={index === 0 ? itemIndex + 1 : undefined} />
+              <Poster key={`${vod.source_id}-${vod.vod_id}-${itemIndex}`} vod={vod} />
             ))}
           </Row>
         ))}
@@ -177,7 +169,7 @@ export default function HomePage() {
             <span className="brand__beam" />
             <strong>{home ? 'Aurora Hub' : 'Aurora'}</strong>
           </div>
-          <p>{sections.length} 条来源 · 数据实时聚合 · 尊重每一份片源的劳动</p>
+          <p>{sections.length} 个片源</p>
           <button type="button" className="btn btn--ghost btn--sm" onClick={refresh}>
             <Clock3 size={14} /> 刷新
           </button>

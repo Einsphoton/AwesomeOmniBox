@@ -81,8 +81,8 @@ export const api = {
     request<SourceInfo>(`/api/sources/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
   updateSources: (force = false) =>
     request<UpdateSourcesResult>('/api/sources/update', { method: 'POST', body: JSON.stringify({ force }) }),
-  castTargets: () => request<CastTarget[]>('/api/cast/targets'),
-  castSend: (payload: { targetId: string; url: string; headers?: Record<string, string>; title: string; episode?: string; poster?: string; position?: number }) =>
+  castTargets: () => request<CastTarget[]>('/api/cast/targets?refresh=1'),
+  castSend: (payload: { targetId: string; url: string; headers?: Record<string, string>; title: string; episode?: string; poster?: string; position?: number; hls?: boolean }) =>
     request<CastSendResult>('/api/cast/send', { method: 'POST', body: JSON.stringify(payload) }),
   reorderSources: (ids: string[]) =>
     request<SourceInfo[]>('/api/sources/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
