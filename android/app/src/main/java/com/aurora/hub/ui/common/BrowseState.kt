@@ -59,12 +59,15 @@ internal fun rememberBrowseState(repository: AuroraRepository, sourceIds: List<S
     val requestedId = selectedId.takeIf { it in sourceIds }
     // Changes to the request discard the previous catalog and its category queries together.
     val requestSources = requestedId?.let { listOf(it) } ?: sourceIds
-    var catalog by remember(repository.baseUrl, requestSources, refreshCount) { mutableStateOf<BrowseCatalog?>(null) }
-    LaunchedEffect(repository.baseUrl, requestSources, refreshCount) {
+    val baseUrl = repository.baseUrl
+    var catalog by remember(baseUrl, requestedId, requestSources, refreshCount) {
+        mutableStateOf<BrowseCatalog?>(null)
+    }
+    LaunchedEffect(baseUrl, requestedId, requestSources, refreshCount) {
         catalog = when {
-            requestedId != null -> repository.loadBrowseCatalog(requestedId, refreshCount > 0)
-            sourceIds.isNotEmpty() -> repository.findBrowseCatalog(sourceIds, refreshCount > 0)
-            else -> null
+            requestSources.isEmpty() -> null
+            requestSources.size == 1 -> repository.loadBrowseCatalog(requestSources.single(), refreshCount > 0)
+            else -> repository.findBrowseCatalog(requestSources, refreshCount > 0)
         }
     }
 
