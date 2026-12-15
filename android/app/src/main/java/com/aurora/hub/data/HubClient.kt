@@ -2,6 +2,7 @@ package com.aurora.hub.data
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
@@ -75,6 +76,8 @@ suspend fun <T> HubApi.safe(block: suspend HubApi.() -> ApiEnvelope<T>): Result<
         } else {
             Result.failure(HubException(envelope.error?.message ?: "服务没有返回数据", envelope.error?.code))
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (throwable: Throwable) {
         Result.failure(HubException(HubClient.parseError(throwable), cause = throwable))
     }

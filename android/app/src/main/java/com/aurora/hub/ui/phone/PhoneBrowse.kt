@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
@@ -26,11 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,16 +37,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.aurora.hub.AppViewModel
-import com.aurora.hub.data.CategoryPayload
 import com.aurora.hub.data.FilterDef
-import com.aurora.hub.data.HomePayload
-import com.aurora.hub.data.VodItem
 import com.aurora.hub.ui.common.EmptyPane
 import com.aurora.hub.ui.common.ErrorPane
 import com.aurora.hub.ui.common.LoadingPane
 import com.aurora.hub.ui.common.VodPoster
 import com.aurora.hub.ui.theme.AuroraColors
 import com.aurora.hub.ui.common.FacetMenu
+import com.aurora.hub.ui.common.rememberBrowseState
 
 @Composable
 fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
@@ -60,52 +53,15 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
     val proxy = state.settings.imageProxy
     val sources = state.sources.filter { it.enabled && !it.push }
 
-    var sourceId by remember { mutableStateOf("") }
-    var home by remember { mutableStateOf<HomePayload?>(null) }
-    var categoryId by remember { mutableStateOf("") }
-    var filterValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var payload by remember { mutableStateOf<CategoryPayload?>(null) }
-    var page by remember { mutableStateOf(1) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
-
-    LaunchedEffect(sources.map { it.id }) {
-        if (sources.none { it.id == sourceId }) {
-            sourceId = sources.firstOrNull()?.id.orEmpty()
-        }
-    }
-
-    LaunchedEffect(sourceId, reload) {
-        if (sourceId.isBlank()) return@LaunchedEffect
-        home = null
-        categoryId = ""
-        filterValues = emptyMap()
-        payload = null
-        page = 1
-        error = null
-        loading = true
-        viewModel.repository.home(sourceId)
-            .onSuccess { result ->
-                val data = result.sections.firstOrNull()?.data ?: HomePayload()
-                home = data
-                categoryId = data.categories.firstOrNull { it.typeId == "all" }?.typeId
-                    ?: data.categories.firstOrNull()?.typeId
-                    ?: ""
-            }
-            .onFailure { error = it.message }
-        loading = false
-    }
-
-    LaunchedEffect(sourceId, categoryId, page, filterValues) {
-        if (sourceId.isBlank() || categoryId.isBlank()) return@LaunchedEffect
-        loading = true
-        error = null
-        viewModel.repository.category(sourceId, categoryId, page, filterValues)
-            .onSuccess { payload = it }
-            .onFailure { error = it.message; payload = null }
-        loading = false
-    }
+    val browse = rememberBrowseState(viewModel.repository, sources.map { it.id })
+    val sourceId = browse.sourceId
+    val home = browse.home
+    val categoryId = browse.categoryId
+    val filterValues = browse.filters
+    val page = browse.page
+    val payload = browse.payload
+    val loading = browse.loading
+    val error = browse.error
 
     val activeSource = sources.firstOrNull { it.id == sourceId }
     val filterDefs: List<FilterDef> = home?.filters?.get(categoryId).orEmpty()
@@ -126,7 +82,7 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                         Text("浏览片源", color = AuroraColors.Ink, fontSize = 24.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.SemiBold)
                         Text("片源 → 分类 → 风格", color = AuroraColors.Muted2, fontSize = 9.sp, letterSpacing = 1.sp)
                     }
-                    IconButton(onClick = { reload += 1 }) {
+                    IconButton(onClick = { browse.refresh() }) {
                         Icon(Icons.Rounded.Refresh, "刷新", tint = AuroraColors.Muted)
                     }
                 }
@@ -144,7 +100,7 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(sources, key = { it.id }) { source ->
-                        BrowseChip(source.name, source.id == sourceId) { sourceId = source.id }
+                        BrowseChip(source.name, source.id == sourceId) { browse.selectSource(source.id) }
                     }
                 }
             }
@@ -156,17 +112,18 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                 }
             }
 
-            if ((home?.categories ?: emptyList()).isNotEmpty()) {
+            if (home != null && (home.categories.isNotEmpty() || home.list.isNotEmpty())) {
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        items(home?.categories ?: emptyList(), key = { it.typeId }) { category ->
+                        if (home.list.isNotEmpty()) {
+                            item { BrowseChip("推荐", categoryId.isEmpty()) { browse.selectCategory("") } }
+                        }
+                        items(home.categories, key = { it.typeId }) { category ->
                             BrowseChip(category.typeName, category.typeId == categoryId) {
-                                categoryId = category.typeId
-                                filterValues = emptyMap()
-                                page = 1
+                                browse.selectCategory(category.typeId)
                             }
                         }
                     }
@@ -181,8 +138,8 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                     ) {
                         items(filterDefs, key = { it.key }) { definition ->
                             FacetMenu(definition.name, filterValues[definition.key].orEmpty(), definition.value.orEmpty()) { value ->
-                                filterValues = if (value.isEmpty()) filterValues - definition.key else filterValues + (definition.key to value)
-                                page = 1
+                                val filters = if (value.isEmpty()) filterValues - definition.key else filterValues + (definition.key to value)
+                                browse.selectFilters(filters)
                             }
                         }
                     }
@@ -193,20 +150,19 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
             }
 
             if (loading) {
-                item { LoadingPane("正在加载分类…") }
+                item { LoadingPane("正在加载影片…") }
             } else if (error != null) {
-                item { ErrorPane(error ?: "加载失败") { reload += 1 } }
-            } else if (payload == null || payload?.list.isNullOrEmpty()) {
+                item { ErrorPane(error) { browse.refresh() } }
+            } else if (browse.videos.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (activeCategory != null) "「${activeCategory.typeName}」暂时没有内容" else "这个片源没有返回分类", color = AuroraColors.InkDim, fontSize = 13.sp)
+                        Text(if (activeCategory != null) "「${activeCategory.typeName}」暂时没有内容" else "这个片源暂时没有影片", color = AuroraColors.InkDim, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         Text("可以换一个片源或清空筛选条件。", color = AuroraColors.Muted2, fontSize = 9.5.sp)
                     }
                 }
             } else {
-                val list = payload?.list.orEmpty()
-                items(list.chunked(3)) { row ->
+                items(browse.videos.chunked(3)) { row ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -224,22 +180,22 @@ fun PhoneBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
                     }
                 }
             }
-            if (!loading && error == null && payload != null && (page > 1 || (payload?.pagecount ?: 0) > 1 || !payload?.list.isNullOrEmpty())) {
+            if (!loading && error == null && payload != null && (page > 1 || payload.pagecount > 1 || payload.list.isNotEmpty())) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BrowseChip("上一页", false) { if (page > 1) page -= 1 }
+                        BrowseChip("上一页", false) { if (page > 1) browse.selectPage(page - 1) }
                         Text(
-                            "第 $page 页${payload?.pagecount?.takeIf { it > 0 }?.let { " / $it" } ?: ""}",
+                            "第 $page 页${payload.pagecount.takeIf { it > 0 }?.let { " / $it" } ?: ""}",
                             color = AuroraColors.Muted,
                             fontSize = 9.5.sp,
                             modifier = Modifier.weight(1f),
                         )
                         BrowseChip("下一页", false) {
-                            if (payload?.pagecount == 0 || page < (payload?.pagecount ?: 0)) page += 1
+                            if (payload.pagecount == 0 || page < payload.pagecount) browse.selectPage(page + 1)
                         }
                     }
                 }
