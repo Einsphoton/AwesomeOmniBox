@@ -1,14 +1,20 @@
 // @name 电影天堂
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.0.7
+// @version 1.0.8
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/电影天堂.js
 const OmniBox = require("omnibox_sdk");
 
 // ==================== 配置区域 ====================
 // 采集站 API 地址（优先使用环境变量，如果没有则使用默认值）
 // 例如：https://example.com/api.php/provide/vod/
-const SITE_API = process.env.SITE_API || "https://caiji.dyttzyapi.com/api.php/provide/vod";
+const SITE_API = process.env.SITE_API?.trim();
+const SITE_APIS = SITE_API ? [SITE_API, SITE_API] : [
+    "https://caiji.dyttzyapi.com/api.php/provide/vod",
+    "https://api.dyttcj.com/api.php/provide/vod/",
+];
+const SITE_TIMEOUT_MS = 5000;
+const HOME_CACHE_KEY = `movie-paradise:home:v1:${SITE_APIS[0]}:${process.env.EXCLUDE_CLASS_NAMES || ""}`;
 // 弹幕 API 地址（优先使用环境变量，如果没有则使用默认值）
 // 例如：https://danmu.example.com
 // 如果为空，则不启用弹幕功能
@@ -257,39 +263,33 @@ const PER_TYPE_PAGE = 3; // 合并时每个子分类抓取的页数
  * @returns {Promise<Object>} API 响应数据
  */
 async function requestSiteAPI(params = {}) {
-    if (!SITE_API) {
-        throw new Error("请配置采集站 API 地址（SITE_API 环境变量）");
-    }
-    const url = new URL(SITE_API);
-    // 添加全局分页限制
-    if (!params.pagesize) {
-        params.pagesize = PAGE_LIMIT;
-    }
-    if (!params.limit) {
-        params.limit = PAGE_LIMIT;
-    }
-    Object.keys(params).forEach((key) => {
-        if (params[key] !== undefined && params[key] !== null && params[key] !== "") {
-            url.searchParams.append(key, params[key]);
+    const query = { pagesize: PAGE_LIMIT, limit: PAGE_LIMIT, ...params };
+    for (const endpoint of SITE_APIS) {
+        const url = new URL(endpoint);
+        for (const [key, value] of Object.entries(query)) {
+            if (value !== undefined && value !== null && value !== "") {
+                url.searchParams.set(key, value);
+            }
         }
-    });
-    OmniBox.log("info", `请求采集站: ${url.toString()}`);
-    try {
-        const response = await OmniBox.request(url.toString(), {
-            method: "GET",
-            headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            },
-        });
-        if (response.statusCode !== 200) {
-            throw new Error(`HTTP ${response.statusCode}: ${response.body}`);
+        try {
+            const response = await OmniBox.request(url.toString(), {
+                method: "GET",
+                timeout: SITE_TIMEOUT_MS,
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                },
+            });
+            if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`);
+            const data = JSON.parse(response.body);
+            if ((data?.code != null && Number(data.code) !== 1) || !Array.isArray(data?.list)) {
+                throw new Error("返回的数据格式异常");
+            }
+            return data;
+        } catch (error) {
+            OmniBox.log("warn", `请求采集站失败 (${url.hostname}): ${error.message}`);
         }
-        const data = JSON.parse(response.body);
-        return data;
-    } catch (error) {
-        OmniBox.log("error", `请求采集站失败: ${error.message}`);
-        throw error;
     }
+    throw new Error("电影天堂采集接口暂时无法连接，请稍后重试");
 }
 
 /**
@@ -674,40 +674,23 @@ async function enrichVideosWithDetails(videos) {
 
 // ==================== 新增：合并分页与数据处理函数 ====================
 /**
- * 获取单个子分类的多页数据
- * @param {string} typeId - 子分类ID
- * @param {number} maxPage - 最大页数
- * @returns {Promise<Array>} 视频列表
- */
-async function fetchTypePages(typeId, maxPage) {
-    const tasks = [];
-    for (let pg = 1; pg <= maxPage; pg++) {
-        tasks.push(
-            requestSiteAPI({
-                ac: "videolist",
-                t: typeId,
-                pg: String(pg),
-            })
-                .then((r) => r.list || [])
-                .catch(() => [])
-        );
-    }
-    return (await Promise.all(tasks)).flat();
-}
-
-/**
  * 获取并合并一个顶层分类下的所有子分类数据
  * @param {Object} group - 分类配置对象
  * @param {number} page - 请求的页码
  * @returns {Promise<Object>} 格式化的响应对象
  */
 async function fetchAllMerged(group, page) {
-    // 并行获取所有子分类的数据
-    const raw = (
-        await Promise.all(
-            group.allIds.map((id) => fetchTypePages(id, PER_TYPE_PAGE))
+    const requests = group.allIds.flatMap((typeId) =>
+        Array.from({ length: PER_TYPE_PAGE }, (_, index) =>
+            requestSiteAPI({ ac: "videolist", t: typeId, pg: index + 1 })
         )
-    ).flat();
+    );
+    const results = await Promise.allSettled(requests);
+    const raw = results.flatMap((result) => result.status === "fulfilled" ? result.value.list : []);
+    if (raw.length === 0) {
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+    }
 
     // 屏蔽不需要的分类
     const filtered = raw.filter(
@@ -749,31 +732,28 @@ async function fetchAllMerged(group, page) {
  * @returns {Object} 返回分类列表
  */
 async function home(params) {
+    const classes = Object.entries(CATEGORY_CONFIG).map(([type_id, config]) => ({
+        type_id,
+        type_name: config.name,
+    }));
+    const filters = buildHomeFiltersFromCategoryConfig();
+    let videos;
     try {
-        OmniBox.log("info", "获取首页数据 (使用自定义分类)");
-        // 构建自定义分类
-        const classes = Object.entries(CATEGORY_CONFIG).map(([type_id, config]) => ({
-            type_id: type_id,
-            type_name: config.name,
-        }));
-
         const response = await requestSiteAPI({
             ac: "videolist",
             pg: "1",
-            pagesize: 100,
-            limit: 100,
+            pagesize: 40,
+            limit: 40,
         });
-        const videos = formatVideos(response.list || []);
-        const filters = buildHomeFiltersFromCategoryConfig();
-        return {
-            class: classes,
-            list: videos,
-            filters: filters,
-        };
+        videos = formatVideos(response.list);
     } catch (error) {
-        OmniBox.log("error", `获取首页数据失败: ${error.message}`);
-        return { class: [], list: [], filters: {} };
+        const cached = await OmniBox.getCache(HOME_CACHE_KEY).catch(() => null);
+        if (!Array.isArray(cached) || cached.length === 0) throw error;
+        OmniBox.log("warn", "采集接口暂时不可用，使用上次成功加载的影片列表");
+        return { class: classes, list: cached, filters };
     }
+    if (videos.length > 0) await OmniBox.setCache(HOME_CACHE_KEY, videos, 24 * 60 * 60).catch(() => {});
+    return { class: classes, list: videos, filters };
 }
 
 /**
@@ -838,7 +818,7 @@ async function category(params) {
         }
     } catch (error) {
         OmniBox.log("error", `获取分类数据失败: ${error.message}`);
-        return { page: 1, pagecount: 0, total: 0, list: [] };
+        throw error;
     }
 }
 

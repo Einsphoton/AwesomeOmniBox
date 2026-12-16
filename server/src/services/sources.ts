@@ -398,6 +398,9 @@ export async function refreshSource(id: string): Promise<SourceInfo> {
   if (!url) throw new Error('该源没有可用的脚本地址');
   const loaded = await loadRemoteScript(url);
   const meta = parseScriptMeta(loaded.text, source.name);
+  if (source.builtin && compareVersions(meta.version, source.version) < 0) {
+    return toPublicSource(source);
+  }
   fs.writeFileSync(source.scriptPath, loaded.text, 'utf8');
   source.name = meta.name;
   source.version = meta.version;
