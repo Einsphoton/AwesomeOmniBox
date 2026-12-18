@@ -74,21 +74,33 @@ fun TvDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<DetailVod?>(null) }
+    var detail by remember(base, sourceId, vodId) {
+        mutableStateOf(viewModel.repository.cachedDetail(sourceId, vodId))
+    }
     var history by remember { mutableStateOf<HistoryItem?>(null) }
     var favorite by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember(base, sourceId, vodId) { mutableStateOf(detail == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var lineIndex by remember { mutableIntStateOf(0) }
     val playFocus = remember { FocusRequester() }
 
-    LaunchedEffect(sourceId, vodId) {
-        loading = true
+    LaunchedEffect(base, sourceId, vodId) {
+        launch {
+            viewModel.repository.history().onSuccess { list ->
+                history = list.firstOrNull { it.key == "$sourceId:$vodId" }
+            }
+        }
+        launch {
+            viewModel.repository.favorites().onSuccess { list ->
+                favorite = list.any { it.key == "$sourceId:$vodId" }
+            }
+        }
         viewModel.repository.detail(sourceId, vodId)
-            .onSuccess { detail = it; lineIndex = 0 }
+            .onSuccess { data ->
+                detail = data
+                launch { detail = viewModel.repository.ratedDetail(sourceId, data) }
+            }
             .onFailure { error = it.message }
-        viewModel.repository.history().onSuccess { list -> history = list.firstOrNull { it.key == "$sourceId:$vodId" } }
-        viewModel.repository.favorites().onSuccess { list -> favorite = list.any { it.key == "$sourceId:$vodId" } }
         loading = false
         kotlinx.coroutines.delay(350)
         runCatching { playFocus.requestFocus() }
@@ -180,7 +192,7 @@ fun TvDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(8.dp))
-                            TvMetaRow(data.year, data.typeName, data.score, data.remarks)
+                            TvMetaRow(data.year, data.typeName, data.score, data.remarks, data.doubanId != null)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 listOfNotNull(data.director?.takeIf { it.isNotBlank() }?.let { "导演 $it" }, data.area).joinToString(" · "),

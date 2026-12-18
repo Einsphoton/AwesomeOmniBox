@@ -49,7 +49,7 @@ class Semaphore {
 const semaphore = new Semaphore(config.maxConcurrentSpiders);
 
 function sdkSearchPath(): string {
-  const pieces = [paths.sdkDir, paths.nodeModules];
+  const pieces = [paths.sdkDir, path.join(config.repoRoot, 'server', 'node_modules'), paths.nodeModules];
   if (fs.existsSync(paths.depsDir)) pieces.push(path.join(paths.depsDir, 'node_modules'));
   if (process.env.NODE_PATH) pieces.push(process.env.NODE_PATH);
   return pieces.join(path.delimiter);

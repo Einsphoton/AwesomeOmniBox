@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.aurora.hub.AppViewModel
-import com.aurora.hub.data.SearchAggregate
 import com.aurora.hub.ui.common.EmptyPane
 import com.aurora.hub.ui.common.LoadingPane
 import com.aurora.hub.ui.theme.AuroraColors
@@ -63,8 +63,10 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val focus = remember { FocusRequester() }
-    var query by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<SearchAggregate?>(null) }
+    var query by rememberSaveable(base) { mutableStateOf("") }
+    var result by remember(base) {
+        mutableStateOf(viewModel.repository.cachedSearch(query.trim()))
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeSource by remember { mutableStateOf("all") }
@@ -83,9 +85,8 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
         runCatching { focus.requestFocus() }
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(base, query) {
         selectSource("all")
-        result = null
         error = null
         loading = false
         val keyword = query.trim()
@@ -93,6 +94,11 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
             result = null
             return@LaunchedEffect
         }
+        val cached = viewModel.repository.cachedSearch(keyword)
+        result = cached
+        error = null
+        loading = false
+        if (cached != null) return@LaunchedEffect
         delay(420)
         loading = true
         viewModel.repository.search(keyword).onSuccess { result = it }.onFailure { error = it.message }
@@ -111,7 +117,7 @@ fun TvSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
             current = "search",
             serverLabel = if (state.prefs.mode == com.aurora.hub.data.HubMode.LOCAL) "本机引擎" else state.prefs.serverUrl,
             online = state.ready,
-            onNavigate = { route -> if (route != "search") nav.navigate(route) },
+            onNavigate = nav::openTvTab,
         )
         Spacer(Modifier.height(22.dp))
         OutlinedTextField(

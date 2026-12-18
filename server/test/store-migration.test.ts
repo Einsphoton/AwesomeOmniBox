@@ -31,6 +31,10 @@ beforeAll(async () => {
         source('hdmoli', 'HDmoli'),
         source('novideo', 'NO视频'),
         source('movie-paradise', '电影天堂'),
+        { ...source('rebang', '热播'), builtin: true },
+        { ...source('adopted', '旧金牌'), builtin: true, repoPath: '影视/采集/金牌.js' },
+        { ...source('imported', '热播副本'), repo: 'Silent1566/OmniBox-Spider', repoPath: '影视/采集/热播.js' },
+        source('custom', '热播'),
       ],
       settings: {},
       history: [{ key: 'demo:1', sourceId: 'demo' }, { key: 'movie-paradise:1', sourceId: 'movie-paradise' }],
@@ -42,7 +46,7 @@ beforeAll(async () => {
 
 describe('legacy source cleanup', () => {
   it('removes only the legacy seed sources on first migration', () => {
-    expect(store.data.sources.map((item) => item.name)).toEqual(['电影天堂']);
+    expect(store.data.sources.map((item) => item.name)).toEqual(['电影天堂', '热播']);
     expect(store.data.history.map((item) => item.sourceId)).toEqual(['movie-paradise']);
     expect(store.data.favorites.map((item) => item.sourceId)).toEqual(['movie-paradise']);
     expect(store.data.legacyCleanupVersion).toBe(1);

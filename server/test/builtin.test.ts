@@ -15,8 +15,8 @@ describe('builtin spider sources', () => {
     expect(script).toContain('omnibox_sdk');
   });
 
-  it('bundles the four selected comprehensive sources', () => {
-    expect(BUILTIN_DEFINITIONS.map((item) => item.name)).toEqual(['电影天堂', '荐片APP', '热播', '金牌']);
+  it('bundles the selected comprehensive, Japanese anime and Hong Kong film sources', () => {
+    expect(BUILTIN_DEFINITIONS.map((item) => item.name)).toEqual(['电影天堂', '荐片APP', 'girigiri爱动漫', '毒舌03', 'HDmoli']);
     for (const definition of BUILTIN_DEFINITIONS) {
       const meta = parseScriptMeta(getBuiltinScript(definition.fileName), definition.name);
       expect(meta.name.length).toBeGreaterThan(0);

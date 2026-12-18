@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type {
   AggregatedHome,
   CategoryPayload,
@@ -13,7 +16,9 @@ import type {
 } from '../../../shared/api';
 import { load } from 'cheerio';
 import { matchesFacets, missingCategoryFilters } from '../../../shared/facets';
-import { config } from '../env';
+import { config, paths } from '../env';
+import { validRating } from '../../../shared/rating';
+import { withCachedRating } from './ratings';
 import { store } from '../store';
 import type { StoredSource } from '../types';
 import { runSpider } from '../spider/runner';
@@ -24,17 +29,48 @@ interface CacheEntry<T> {
   data: T;
 }
 
-const homeCache = new Map<string, CacheEntry<HomePayload>>();
-const detailCache = new Map<string, CacheEntry<DetailVod | null>>();
+interface HomeResult {
+  data: HomePayload;
+  elapsedMs: number;
+  error?: string;
+}
 
-export function clearAggregateCache(sourceId?: string): void {
-  if (!sourceId) {
-    homeCache.clear();
-    detailCache.clear();
-    return;
+interface HomeCache {
+  revision: string;
+  file: string;
+  cached?: CacheEntry<HomePayload>;
+  failed?: CacheEntry<HomeResult>;
+  pending?: Promise<HomeResult>;
+}
+
+const homeCache = new Map<string, HomeCache>();
+const detailCache = new Map<string, CacheEntry<DetailVod>>();
+const HOME_RETRY_MS = 45_000;
+const HOME_STALE_MS = 7 * 24 * 60 * 60_000;
+
+function sourceHomeCache(source: StoredSource): HomeCache {
+  const revision = createHash('sha256').update(JSON.stringify([
+    source.name, source.version, source.updatedAt, source.env,
+  ])).digest('hex');
+  const current = homeCache.get(source.id);
+  if (current?.revision === revision) return current;
+  const id = createHash('sha256').update(source.id).digest('hex');
+  const file = path.join(paths.cacheDir, `home-${id}.json`);
+  const cache: HomeCache = { revision, file };
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved.revision === revision && Array.isArray(saved.cached?.data?.list)) cache.cached = saved.cached;
+  } catch {
+    // A missing or damaged cache can be rebuilt from the source.
   }
-  for (const key of homeCache.keys()) if (key.startsWith(`${sourceId}:`)) homeCache.delete(key);
-  for (const key of detailCache.keys()) if (key.startsWith(`${sourceId}:`)) detailCache.delete(key);
+  homeCache.set(source.id, cache);
+  return cache;
+}
+
+function cachedHome(cache: HomeCache): HomeResult | undefined {
+  if (cache.cached && Date.now() - cache.cached.at < HOME_STALE_MS) {
+    return { data: cache.cached.data, elapsedMs: 0 };
+  }
 }
 
 function decodeEntities(value: unknown): string {
@@ -70,7 +106,7 @@ function normalizeVod(raw: any, source: StoredSource): VodItem | null {
     vod_remarks: decodeEntities(raw.vod_remarks || raw.remarks || ''),
     vod_year: decodeEntities(raw.vod_year || raw.year || raw.releaseYear || ''),
     vod_area: decodeEntities(raw.vod_area || raw.area || raw.region || raw.country || ''),
-    vod_douban_score: raw.vod_douban_score || raw.score || '',
+    vod_douban_score: validRating(raw.vod_douban_score) || validRating(raw.score) || '',
     source_id: source.id,
     source_name: source.name,
   };
@@ -110,6 +146,16 @@ function normalizeHome(raw: any, source: StoredSource): HomePayload {
   const rawFilters = payload.filters && typeof payload.filters === 'object' ? payload.filters : {};
   const filters = Object.fromEntries(classList.map(({ type_id }: { type_id: string }) => {
     const native = Array.isArray(rawFilters[type_id]) ? rawFilters[type_id] : [];
+    if (source.repoPath === '影视/采集/毒舌03.js' && type_id === '1') {
+      const year = native.find((item) => item.key === 'year');
+      if (year && Array.isArray(year.value)) {
+        const existing = new Set(year.value.map((option: any) => String(option.value)));
+        const classicYears = Array.from({ length: 20 }, (_, index) => String(1999 - index))
+          .filter((value) => !existing.has(value))
+          .map((value) => ({ name: value, value }));
+        year.value = [...year.value, ...classicYears];
+      }
+    }
     return [type_id, [...native, ...missingCategoryFilters(native, list)]];
   }));
   return {
@@ -120,37 +166,74 @@ function normalizeHome(raw: any, source: StoredSource): HomePayload {
   };
 }
 
-export async function sourceHome(source: StoredSource, force = false): Promise<{ data: HomePayload; elapsedMs: number; error?: string }> {
-  const key = `${source.id}:home`;
-  const cached = homeCache.get(key);
-  if (!force && cached && Date.now() - cached.at < config.homeCacheTtlMs) {
-    return { data: cached.data, elapsedMs: 0 };
-  }
-  const outcome = await runSpider<any>(source, 'home', {}, { from: 'web', sourceId: source.id }, 18_000);
-  if (!outcome.ok) {
-    return {
-      data: { class: [], list: [] },
-      elapsedMs: outcome.elapsedMs,
-      error: outcome.error?.message || '获取首页失败',
-    };
-  }
-  const data = normalizeHome(outcome.data, source);
-  homeCache.set(key, { at: Date.now(), data });
-  return { data, elapsedMs: outcome.elapsedMs };
+function refreshSourceHome(source: StoredSource, cache: HomeCache, force: boolean): Promise<HomeResult> | undefined {
+  if (cache.pending) return cache.pending;
+  if (!force && (
+    (cache.cached && Date.now() - cache.cached.at < config.homeCacheTtlMs) ||
+    (cache.failed && Date.now() - cache.failed.at < HOME_RETRY_MS)
+  )) return;
+
+  cache.pending = (async () => {
+    const outcome = await runSpider<any>(source, 'home', {}, { from: 'web', sourceId: source.id }, 18_000)
+      .catch((error: Error) => ({ ok: false, error, data: null, elapsedMs: 0 }));
+    const data = normalizeHome(outcome.data, source);
+    if (!outcome.ok || data.list.length === 0) {
+      const result = {
+        data,
+        elapsedMs: outcome.elapsedMs,
+        error: !outcome.ok ? outcome.error?.message || '获取首页失败' : undefined,
+      };
+      cache.failed = { at: Date.now(), data: result };
+      return cachedHome(cache) || result;
+    }
+    cache.failed = undefined;
+    cache.cached = { at: Date.now(), data };
+    if (homeCache.get(source.id) === cache) {
+      try {
+        fs.writeFileSync(`${cache.file}.tmp`, JSON.stringify({ revision: cache.revision, cached: cache.cached }));
+        fs.renameSync(`${cache.file}.tmp`, cache.file);
+      } catch {
+        // In-memory caching also works when the data volume is unwritable.
+      }
+    }
+    return { data, elapsedMs: outcome.elapsedMs };
+  })().finally(() => { cache.pending = undefined; });
+  return cache.pending;
 }
 
-export async function aggregatedHome(force = false): Promise<AggregatedHome> {
+function ratedHome(home: HomeResult): HomeResult {
+  return { ...home, data: { ...home.data, list: home.data.list.map(withCachedRating) } };
+}
+
+export async function sourceHome(source: StoredSource, force = false): Promise<HomeResult> {
+  const cache = sourceHomeCache(source);
+  const pending = refreshSourceHome(source, cache, force);
+  const result = (!force && cachedHome(cache)) || await pending || cachedHome(cache) || cache.failed?.data;
+  return ratedHome(result || { data: { class: [], list: [] }, elapsedMs: 0 });
+}
+
+export async function aggregatedHome(force = false, progressive = false): Promise<AggregatedHome> {
   const sources = store.data.sources
     .filter((source) => source.enabled && !source.push)
     .sort((a, b) => a.order - b.order)
     .slice(0, 8);
 
-  const results = await Promise.all(
-    sources.map(async (source) => {
-      const home = await sourceHome(source, force);
-      return { source, home };
-    }),
-  );
+  let pending = false;
+  let results: Array<{ source: StoredSource; home: HomeResult }>;
+  if (progressive) {
+    const entries = sources.map((source) => {
+      const cache = sourceHomeCache(source);
+      refreshSourceHome(source, cache, force);
+      return { source, cache };
+    });
+    results = entries.flatMap(({ source, cache }) => {
+      const home = cachedHome(cache) || cache.failed?.data;
+      pending ||= Boolean(cache.pending);
+      return home ? [{ source, home: ratedHome(home) }] : [];
+    });
+  } else {
+    results = await Promise.all(sources.map(async (source) => ({ source, home: await sourceHome(source, force) })));
+  }
 
   const sections: HomeSection[] = [];
   for (const { source, home } of results) {
@@ -191,6 +274,7 @@ export async function aggregatedHome(force = false): Promise<AggregatedHome> {
     sections,
     featured,
     generatedAt: new Date().toISOString(),
+    ...(pending ? { pending } : {}),
   };
 }
 
@@ -222,17 +306,16 @@ export async function categoryList(
     total: Number(payload.total) || 0,
     list: ((Array.isArray(payload.list) ? payload.list : [])
       .map((item: any) => normalizeVod(item, source))
-      .filter(Boolean) as VodItem[]).filter((vod) => matchesFacets(vod, _year, _area)),
+      .filter(Boolean) as VodItem[]).filter((vod) => matchesFacets(vod, _year, _area)).map(withCachedRating),
   };
 }
 
 export async function detail(sourceId: string, videoId: string): Promise<DetailVod> {
   const source = requireSource(sourceId);
-  const key = `${sourceId}:${videoId}`;
+  const key = JSON.stringify([sourceId, source.updatedAt, videoId]);
   const cached = detailCache.get(key);
   if (cached && Date.now() - cached.at < 10 * 60_000) {
-    if (!cached.data) throw new Error('详情为空');
-    return cached.data;
+    return withCachedRating(cached.data);
   }
   const outcome = await runSpider<any>(source, 'detail', { videoId, vod_id: videoId, id: videoId }, { from: 'web', sourceId }, 22_000);
   if (!outcome.ok) {
@@ -277,8 +360,9 @@ export async function detail(sourceId: string, videoId: string): Promise<DetailV
     vod_area: raw?.vod_area || raw?.area || '',
     vod_play_sources: playSources,
   };
+  if (detailCache.size >= 300) detailCache.delete(detailCache.keys().next().value!);
   detailCache.set(key, { at: Date.now(), data });
-  return data;
+  return withCachedRating(data);
 }
 
 function normalizePlay(raw: any): PlayPayload {
@@ -374,7 +458,7 @@ export async function searchAll(keyword: string): Promise<SearchAggregate> {
       const items = (Array.isArray(payload.list) ? payload.list : [])
         .map((item: any) => normalizeVod(item, source))
         .filter(Boolean) as VodItem[];
-      const list = [...new Map(items.map((item) => [item.vod_id, item])).values()];
+      const list = [...new Map(items.map((item) => [item.vod_id, item])).values()].map(withCachedRating);
       return {
         sourceId: source.id,
         sourceName: source.name,
@@ -417,6 +501,6 @@ export async function searchOne(sourceId: string, keyword: string, page = 1): Pr
     total: Number(payload.total) || 0,
     list: (Array.isArray(payload.list) ? payload.list : [])
       .map((item: any) => normalizeVod(item, source))
-      .filter(Boolean) as VodItem[],
+      .filter(Boolean).map(withCachedRating) as VodItem[],
   };
 }

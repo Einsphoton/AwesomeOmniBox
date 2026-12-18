@@ -46,6 +46,7 @@ interface HubApi {
     suspend fun home(
         @Query("source") source: String? = null,
         @Query("refresh") refresh: Int? = null,
+        @Query("progressive") progressive: Int? = null,
     ): ApiEnvelope<AggregatedHome>
 
     @GET("api/category")
@@ -58,6 +59,9 @@ interface HubApi {
 
     @GET("api/detail")
     suspend fun detail(@Query("source") source: String, @Query("id") id: String): ApiEnvelope<DetailVod>
+
+    @GET("api/rating")
+    suspend fun rating(@Query("source") source: String, @Query("id") id: String): ApiEnvelope<RatingPayload>
 
     @GET("api/search")
     suspend fun search(@Query("q") keyword: String): ApiEnvelope<SearchAggregate>

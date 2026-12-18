@@ -58,7 +58,7 @@ fun TvSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
             current = "settings",
             serverLabel = if (state.prefs.mode == HubMode.LOCAL) "本机引擎" else state.prefs.serverUrl,
             online = state.ready,
-            onNavigate = { route -> if (route != "settings") nav.navigate(route) },
+            onNavigate = nav::openTvTab,
         )
         Spacer(Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.Bottom) {

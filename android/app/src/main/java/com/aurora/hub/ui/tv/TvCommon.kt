@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aurora.hub.data.validRating
 import com.aurora.hub.data.VodItem
 import com.aurora.hub.ui.common.AuroraImage
 import com.aurora.hub.ui.common.imageUrl
@@ -161,7 +162,7 @@ fun TvPosterCard(
                     Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f)),
                 ),
             )
-            if (!vod.score.isNullOrBlank() && vod.score != "—") {
+            if (vod.score.validRating() != null) {
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(6.dp)
                         .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.65f))
@@ -315,11 +316,11 @@ fun TvBackgroundImage(url: String?, title: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun TvMetaRow(year: String?, type: String?, score: String?, remarks: String?) {
+fun TvMetaRow(year: String?, type: String?, score: String?, remarks: String?, douban: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        score?.takeIf { it.isNotBlank() && it != "—" }?.let {
+        score.validRating()?.let {
             Icon(Icons.Rounded.Star, null, tint = AuroraColors.GoldLight, modifier = Modifier.size(13.dp))
-            Text(it, color = AuroraColors.GoldLight, fontSize = 11.sp)
+            Text(if (douban) "豆瓣 $it" else it, color = AuroraColors.GoldLight, fontSize = 11.sp)
         }
         year?.takeIf { it.isNotBlank() }?.let { Text(it, color = AuroraColors.InkDim, fontSize = 10.sp) }
         type?.takeIf { it.isNotBlank() }?.let { Text(it, color = AuroraColors.InkDim, fontSize = 10.sp) }

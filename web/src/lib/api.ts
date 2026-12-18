@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CategoryPayload,
   DetailVod,
+  DoubanRating,
   FavoriteItem,
   HealthInfo,
   HistoryItem,
@@ -32,6 +33,25 @@ export class ApiFailure extends Error {
   }
 }
 
+const catalogCache = new Map<string, { task: Promise<unknown>; expiresAt: number }>();
+
+function catalogRequest<T>(path: string, refresh = false, keep: (value: T) => boolean = () => true): Promise<T> {
+  const cached = catalogCache.get(path);
+  if (!refresh && cached && cached.expiresAt > Date.now()) return cached.task as Promise<T>;
+
+  const task = request<T>(refresh ? `${path}&refresh=1` : path);
+  const entry = { task, expiresAt: Infinity };
+  if (catalogCache.size >= 64) catalogCache.delete(catalogCache.keys().next().value!);
+  catalogCache.set(path, entry);
+  function settle(value?: T) {
+    if (catalogCache.get(path) !== entry) return;
+    if (value !== undefined && keep(value)) entry.expiresAt = Date.now() + 5 * 60_000;
+    else catalogCache.delete(path);
+  }
+  void task.then(settle, () => settle());
+  return task;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -57,6 +77,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       payload?.error?.code || 'request_failed',
       response.status,
     );
+  }
+  if (init.method && path.startsWith('/api/sources') && !path.endsWith('/probe')) {
+    catalogCache.clear();
   }
   return payload.data as T;
 }
@@ -102,11 +125,13 @@ export const api = {
       body: JSON.stringify({ url, name, group }),
     }),
   home: (source?: string, refresh = false) => {
-    const params = new URLSearchParams();
-    if (source) params.set('source', source);
-    if (refresh) params.set('refresh', '1');
-    const query = params.toString();
-    return request<AggregatedHome>(`/api/home${query ? `?${query}` : ''}`);
+    if (source) {
+      return catalogRequest<AggregatedHome>(
+        `/api/home?source=${encodeURIComponent(source)}`, refresh,
+        (home) => !!home.sections[0] && !home.sections[0].error,
+      );
+    }
+    return request<AggregatedHome>(`/api/home?progressive=1${refresh ? '&refresh=1' : ''}`);
   },
   category: (source: string, categoryId: string, page: number, filters: Record<string, string>) => {
     const params = new URLSearchParams({
@@ -115,10 +140,12 @@ export const api = {
       page: String(page),
     });
     if (Object.keys(filters).length > 0) params.set('filters', JSON.stringify(filters));
-    return request<CategoryPayload>(`/api/category?${params.toString()}`);
+    return catalogRequest<CategoryPayload>(`/api/category?${params.toString()}`);
   },
   detail: (source: string, id: string) =>
-    request<DetailVod>(`/api/detail?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
+    catalogRequest<DetailVod>(`/api/detail?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
+  rating: (source: string, id: string) =>
+    request<{ rating: DoubanRating | null }>(`/api/rating?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
   search: (keyword: string) =>
     request<SearchAggregate>(`/api/search?q=${encodeURIComponent(keyword)}`),
   play: (source: string, playId: string, flag?: string) =>

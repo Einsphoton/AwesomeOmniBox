@@ -1,3 +1,4 @@
+import { validRating } from '../../../shared/rating';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Star } from 'lucide-react';
@@ -7,7 +8,7 @@ import SmartImage from './SmartImage';
 export default function Hero({ items }: { items: VodItem[] }) {
   const [index, setIndex] = useState(0);
   const slides = items.slice(0, 6);
-  useEffect(() => setIndex(0), [items]);
+  useEffect(() => setIndex((current) => Math.min(current, Math.max(0, slides.length - 1))), [slides.length]);
   const active = slides[index] || slides[0];
   if (!active) return null;
   const detailUrl = `/title/${encodeURIComponent(active.source_id || '')}/${encodeURIComponent(active.vod_id)}`;
@@ -26,7 +27,7 @@ export default function Hero({ items }: { items: VodItem[] }) {
           {[active.vod_year, active.type_name, active.vod_remarks].filter(Boolean).map((item, itemIndex) => (
             <span key={itemIndex}>{item}</span>
           ))}
-          {active.vod_douban_score && active.vod_douban_score !== '—' && <span><Star size={14} /> {active.vod_douban_score}</span>}
+          {validRating(active.vod_douban_score) && <span><Star size={14} /> {active.vod_douban_score}</span>}
         </div>
         <Link to={detailUrl} className="btn btn--primary">查看详情 <ArrowUpRight size={18} /></Link>
       </div>

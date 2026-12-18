@@ -35,6 +35,7 @@ data class VodItem(
     @SerializedName("vod_year") val year: String? = null,
     @SerializedName("vod_area") val area: String? = null,
     @SerializedName("vod_douban_score") val score: String? = null,
+    @SerializedName("vod_douban_id") val doubanId: String? = null,
     @SerializedName("vod_subtitle") val subtitle: String? = null,
     @SerializedName("source_id") val sourceId: String? = null,
     @SerializedName("source_name") val sourceName: String? = null,
@@ -57,6 +58,7 @@ data class DetailVod(
     @SerializedName("vod_remarks") val remarks: String? = null,
     @SerializedName("vod_year") val year: String? = null,
     @SerializedName("vod_douban_score") val score: String? = null,
+    @SerializedName("vod_douban_id") val doubanId: String? = null,
     @SerializedName("vod_subtitle") val subtitle: String? = null,
     @SerializedName("vod_content") val content: String? = null,
     @SerializedName("vod_director") val director: String? = null,
@@ -76,6 +78,7 @@ data class DetailVod(
         year = year,
         area = area,
         score = score,
+        doubanId = doubanId,
         subtitle = subtitle,
         sourceId = sourceId,
         sourceName = sourceName,
@@ -110,6 +113,7 @@ data class AggregatedHome(
     val sections: List<HomeSection> = emptyList(),
     val featured: List<VodItem> = emptyList(),
     val generatedAt: String? = null,
+    val pending: Boolean = false,
 )
 
 data class SourceStatus(
@@ -140,6 +144,7 @@ data class SourceInfo(
     val builtin: Boolean = false,
     val status: SourceStatus? = null,
     val lastCheckedAt: String? = null,
+    val updatedAt: String? = null,
 )
 
 data class SearchSourceResult(
@@ -319,3 +324,12 @@ data class CastSendBody(
     val position: Long = 0,
     val hls: Boolean = false,
 )
+
+data class DoubanRating(val score: String, val doubanId: String)
+
+data class RatingPayload(val rating: DoubanRating? = null)
+
+fun String?.validRating(): String? = this?.trim()?.takeIf {
+    val score = it.toDoubleOrNull()
+    score != null && score > 0 && score <= 10
+}

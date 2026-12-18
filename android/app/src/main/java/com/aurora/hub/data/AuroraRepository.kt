@@ -1,6 +1,8 @@
 package com.aurora.hub.data
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.LruCache
 import com.aurora.hub.engine.LocalEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,10 +16,49 @@ class AuroraRepository(
     var baseUrl: String? = null
         private set
 
+    private data class Cached<T>(val value: T, val at: Long = SystemClock.elapsedRealtime()) {
+        fun fresh(): T? = value.takeIf { SystemClock.elapsedRealtime() - at < 5 * 60_000 }
+    }
+
+    private data class CategoryKey(val source: String, val id: String, val page: Int, val filters: Map<String, String>)
+    private val sourceHomes = LruCache<String, Cached<AggregatedHome>>(32)
+    private val categories = LruCache<CategoryKey, Cached<CategoryPayload>>(48)
+    private val details = LruCache<Pair<String, String>, Cached<DetailVod>>(32)
+    private val searches = LruCache<String, Cached<SearchAggregate>>(12)
+    private val cacheLock = Any()
+    private var catalogRevision = 0
+
+    fun clearCatalogCache() = synchronized(cacheLock) {
+        catalogRevision++
+        sourceHomes.evictAll()
+        categories.evictAll()
+        details.evictAll()
+        searches.evictAll()
+    }
+
+    private suspend fun <K : Any, T : Any> catalogRequest(
+        cache: LruCache<K, Cached<T>>,
+        key: K,
+        refresh: Boolean = false,
+        cacheable: (T) -> Boolean = { true },
+        request: suspend () -> Result<T>,
+    ): Result<T> {
+        val revision = synchronized(cacheLock) {
+            if (!refresh) cache.get(key)?.fresh()?.let { return Result.success(it) }
+            catalogRevision
+        }
+        return request().onSuccess { value ->
+            synchronized(cacheLock) {
+                if (revision == catalogRevision && cacheable(value)) cache.put(key, Cached(value))
+            }
+        }
+    }
+
     private fun api(): HubApi = HubClient.api(baseUrl ?: throw HubException("尚未连接 Hub"))
 
-    suspend fun connect(prefs: AppPrefs): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun connect(prefs: AppPrefs): Result<HealthInfo> = withContext(Dispatchers.IO) {
         try {
+            clearCatalogCache()
             if (prefs.mode == HubMode.LOCAL) {
                 localEngine.ensureStarted()
                 if (!localEngine.awaitReady()) {
@@ -32,7 +73,7 @@ class AuroraRepository(
             if (!health.ok) {
                 return@withContext Result.failure(HubException(health.error?.message ?: "Hub 健康检查失败"))
             }
-            Result.success(Unit)
+            Result.success(health.data ?: throw HubException("Hub 没有返回健康状态"))
         } catch (throwable: Throwable) {
             baseUrl = null
             Result.failure(HubException(HubClient.parseError(throwable), cause = throwable))
@@ -46,21 +87,51 @@ class AuroraRepository(
 
     suspend fun sources(): Result<List<SourceInfo>> = api().safe { sources() }
 
-    suspend fun home(source: String? = null, refresh: Boolean = false): Result<AggregatedHome> =
-        api().safe { home(source, if (refresh) 1 else null) }
+    suspend fun home(refresh: Boolean = false): Result<AggregatedHome> =
+        api().safe { home(null, if (refresh) 1 else null, progressive = 1) }
 
-    suspend fun detail(source: String, id: String): Result<DetailVod> = api().safe { detail(source, id) }
+    fun cachedSourceHome(source: String): AggregatedHome? = sourceHomes.get(source)?.fresh()
+
+    suspend fun sourceHome(source: String, refresh: Boolean = false): Result<AggregatedHome> =
+        catalogRequest(sourceHomes, source, refresh, { response ->
+            response.sections.any { it.error == null }
+        }) { api().safe { home(source, if (refresh) 1 else null) } }
+
+    fun cachedDetail(source: String, id: String): DetailVod? = details.get(source to id)?.fresh()
+
+    suspend fun detail(source: String, id: String): Result<DetailVod> =
+        catalogRequest(details, source to id) { api().safe { detail(source, id) } }
+
+    suspend fun ratedDetail(source: String, detail: DetailVod): DetailVod {
+        if (detail.score.validRating() != null) return detail
+        val revision = synchronized(cacheLock) { catalogRevision }
+        val rating = api().safe { rating(source, detail.vodId) }.getOrNull()?.rating ?: return detail
+        val rated = detail.copy(score = rating.score, doubanId = rating.doubanId)
+        synchronized(cacheLock) {
+            if (revision == catalogRevision) details.put(source to detail.vodId, Cached(rated))
+        }
+        return rated
+    }
+
+    fun cachedCategory(source: String, categoryId: String, page: Int, filters: Map<String, String>): CategoryPayload? =
+        categories.get(CategoryKey(source, categoryId, page, filters))?.fresh()
 
     suspend fun category(
         source: String,
         categoryId: String,
         page: Int,
         filters: Map<String, String> = emptyMap(),
-    ): Result<CategoryPayload> = api().safe {
-        category(source, categoryId, page, if (filters.isEmpty()) null else HubClient.gson.toJson(filters))
+        refresh: Boolean = false,
+    ): Result<CategoryPayload> = catalogRequest(categories, CategoryKey(source, categoryId, page, filters), refresh) {
+        api().safe { category(source, categoryId, page, if (filters.isEmpty()) null else HubClient.gson.toJson(filters)) }
     }
 
-    suspend fun search(keyword: String): Result<SearchAggregate> = api().safe { search(keyword) }
+    fun cachedSearch(keyword: String): SearchAggregate? = searches.get(keyword)?.fresh()
+
+    suspend fun search(keyword: String): Result<SearchAggregate> =
+        catalogRequest(searches, keyword, cacheable = { result -> result.results.none { it.error != null } }) {
+            api().safe { search(keyword) }
+        }
 
     suspend fun play(source: String, playId: String, flag: String? = null): Result<PlayResponse> =
         api().safe { play(PlayRequest(source, playId, flag)) }

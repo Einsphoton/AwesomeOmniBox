@@ -53,8 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.aurora.hub.data.validRating
 import com.aurora.hub.AppViewModel
-import com.aurora.hub.data.AggregatedHome
 import com.aurora.hub.data.HistoryItem
 import com.aurora.hub.data.HomeSection
 import com.aurora.hub.data.VodItem
@@ -73,18 +73,13 @@ fun PhoneHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val proxy = state.settings.imageProxy
-    var home by remember { mutableStateOf<AggregatedHome?>(null) }
+    val catalog by viewModel.home.collectAsStateWithLifecycle()
+    val home = catalog.data
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(reload) {
-        loading = true
-        val homeResult = viewModel.repository.home()
-        homeResult.onSuccess { home = it }.onFailure { error = it.message }
+    LaunchedEffect(base) {
+        viewModel.loadHome()
         viewModel.repository.history().onSuccess { history = it.take(10) }
-        loading = false
     }
 
     LazyColumn(
@@ -103,43 +98,45 @@ fun PhoneHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
             )
         }
 
+        val featured = home?.featured.orEmpty().filter { it.vodName.isNotBlank() }
+        if (featured.isNotEmpty()) {
+            item { HeroPager(featured, base, proxy) { vod -> openDetail(nav, vod) } }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(AuroraColors.Surface)
+                    .clickable { nav.navigate("browse") }.padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.GridView, null, tint = AuroraColors.Gold)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text("浏览影片", color = AuroraColors.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("按分类、年份和地区找片", color = AuroraColors.Muted, fontSize = 12.sp)
+                }
+                Text("›", color = AuroraColors.Gold, fontSize = 24.sp)
+            }
+        }
+        if (history.isNotEmpty()) {
+            item {
+                SectionHeader("继续观看", "", null)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(history, key = { it.key }) { item ->
+                        HistoryCard(item, base, proxy) { openDetail(nav, item.sourceId, item.vodId) }
+                    }
+                }
+            }
+        }
         when {
-            loading -> item { LoadingPane("正在聚合片源…") }
-            error != null -> item { ErrorPane(error ?: "加载失败") { reload += 1 } }
+            catalog.loading && home == null -> item { LoadingPane("正在加载推荐影片…") }
+            catalog.error != null && home == null -> item {
+                ErrorPane(catalog.error ?: "加载失败") { viewModel.loadHome(refresh = true) }
+            }
             home != null -> {
-                val featured = home!!.featured.filter { !it.vodName.isBlank() }
-                if (featured.isNotEmpty()) {
-                    item { HeroPager(featured, base, proxy) { vod -> openDetail(nav, vod) } }
-                }
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
-                            .clip(RoundedCornerShape(14.dp)).background(AuroraColors.Surface)
-                            .clickable { nav.navigate("browse") }.padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.GridView, null, tint = AuroraColors.Gold)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text("浏览影片", color = AuroraColors.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text("按分类、年份和地区找片", color = AuroraColors.Muted, fontSize = 12.sp)
-                        }
-                        Text("›", color = AuroraColors.Gold, fontSize = 24.sp)
-                    }
-                }
-                if (history.isNotEmpty()) {
-                    item {
-                        SectionHeader("继续观看", "", null)
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(history, key = { it.key }) { item ->
-                                HistoryCard(item, base, proxy) { openDetail(nav, item.sourceId, item.vodId) }
-                            }
-                        }
-                    }
-                }
-                val sections = home!!.sections.filter { it.error == null && it.data.list.isNotEmpty() }
+                val sections = home.sections.filter { it.error == null && it.data.list.isNotEmpty() }
                 itemsIndexed(sections, key = { _, item -> item.source.id }) { index, section ->
                     PhoneSourceRail(section, index, base, proxy) { vod -> openDetail(nav, vod) }
                 }
@@ -253,7 +250,7 @@ private fun HeroPager(items: List<VodItem>, base: String?, proxy: Boolean, onCli
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        vod.score?.takeIf { it.isNotBlank() && it != "—" }?.let {
+                        vod.score.validRating()?.let {
                             Icon(Icons.Rounded.Star, null, tint = AuroraColors.GoldLight, modifier = Modifier.size(12.dp))
                             Text(it, color = AuroraColors.GoldLight, fontSize = 11.sp)
                         }

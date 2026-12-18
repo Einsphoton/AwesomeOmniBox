@@ -29,6 +29,7 @@ import {
   updateSource,
 } from './services/sources';
 import { scanRepo } from './services/catalog';
+import { lookupRating } from './services/ratings';
 import { updateAllSources } from './services/updater';
 import { listCastTargets, registerCastDevice, sendCast, unregisterCastDevice } from './services/cast';
 import { handleImageProxy, handleProxy } from './services/proxy';
@@ -268,7 +269,16 @@ export function createApp() {
         generatedAt: new Date().toISOString(),
       });
     }
-    return okJson(c, await aggregatedHome(refresh));
+    return okJson(c, await aggregatedHome(refresh, c.req.query('progressive') === '1'));
+  });
+
+  app.get('/api/rating', async (c) => {
+    const sourceId = c.req.query('source');
+    const videoId = c.req.query('id');
+    if (!sourceId || !videoId) {
+      return c.json({ ok: false, error: { code: 'bad_request', message: 'source 与 id 必填' } }, 400);
+    }
+    return okJson(c, { rating: await lookupRating(await detail(sourceId, videoId)) });
   });
 
   app.get('/api/category', async (c) => {

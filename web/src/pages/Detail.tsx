@@ -1,3 +1,4 @@
+import { validRating } from '../../../shared/rating';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -38,6 +39,13 @@ export default function DetailPage() {
         ]);
         if (!alive) return;
         setDetail(nextDetail);
+        if (!validRating(nextDetail.vod_douban_score)) {
+          void api.rating(sourceId, vodId).then(({ rating }) => {
+            if (alive && rating) {
+              setDetail({ ...nextDetail, vod_douban_score: rating.score, vod_douban_id: rating.doubanId });
+            }
+          }).catch(() => {});
+        }
         setFavorited(favorites.items.some((item) => item.key === `${sourceId}:${vodId}`));
         setHistory(historyData.items.find((item) => item.key === `${sourceId}:${vodId}`) || null);
         setError('');
@@ -114,7 +122,7 @@ export default function DetailPage() {
   }
 
   const backdrop = detail.vod_backdrop || detail.vod_pic;
-  const score = detail.vod_douban_score;
+  const score = validRating(detail.vod_douban_score);
 
   return (
     <article className="detail">
@@ -149,9 +157,9 @@ export default function DetailPage() {
           <h1>{detail.vod_name}</h1>
           {detail.vod_subtitle && <p className="detail__subtitle">{detail.vod_subtitle}</p>}
           <div className="detail__meta">
-            {score && score !== '—' && (
+            {score && (
               <span className={`detail__score detail__score--${scoreTone(score)}`}>
-                <Star size={14} fill="currentColor" /> {score}
+                <Star size={14} fill="currentColor" /> {detail.vod_douban_id ? "豆瓣 " : ""}{score}
               </span>
             )}
             {detail.vod_year && <span><Calendar size={14} /> {detail.vod_year}</span>}

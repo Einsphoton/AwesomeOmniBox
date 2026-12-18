@@ -42,9 +42,12 @@ function HistoryCard({ item }: { item: HistoryItem }) {
   );
 }
 
+let lastHome: { revision: string; data: AggregatedHome; at: number } | undefined;
+
 export default function HomePage() {
   const { sources, booting, notify } = useApp();
-  const [home, setHome] = useState<AggregatedHome | null>(null);
+  const revision = JSON.stringify(sources.map((source) => [source.id, source.enabled, source.updatedAt]));
+  const [home, setHome] = useState<AggregatedHome | null>(() => lastHome?.revision === revision ? lastHome.data : null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,39 +55,49 @@ export default function HomePage() {
 
   useEffect(() => {
     let alive = true;
+    api.history().then((history) => { if (alive) setHistory(history.items.slice(0, 10)); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (booting) return;
+    let alive = true;
+    let timer: number | undefined;
+    const saved = lastHome?.revision === revision ? lastHome : undefined;
+    setHome(saved?.data ?? null);
+    if (reload === 0 && saved && !saved.data.pending && Date.now() - saved.at < 5 * 60_000) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    (async () => {
+    setError('');
+    async function load(force: boolean) {
       try {
-        const [nextHome, nextHistory] = await Promise.all([api.home(), api.history().catch(() => ({ items: [] }))]);
+        const data = await api.home(undefined, force);
         if (!alive) return;
-        setHome(nextHome);
-        setHistory(nextHistory.items.slice(0, 10));
-        setError('');
+        const hasContent = data.sections.some((section) => section.data.list.length > 0);
+        if (!data.pending || hasContent) {
+          lastHome = { revision, data, at: Date.now() };
+          setHome(data);
+        }
+        if (data.pending) {
+          timer = window.setTimeout(() => void load(false), hasContent ? 1200 : 500);
+        } else {
+          setLoading(false);
+        }
       } catch (caught) {
         if (!alive) return;
         setError((caught as Error).message);
+        setLoading(false);
         notify((caught as Error).message, 'error');
-      } finally {
-        if (alive) setLoading(false);
       }
-    })();
+    }
+    void load(reload > 0);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
-  }, [notify, reload]);
-
-  const refresh = async () => {
-    setLoading(true);
-    try {
-      const next = await api.home(undefined, true);
-      setHome(next);
-      notify('已刷新全部片源', 'success');
-    } catch (caught) {
-      notify((caught as Error).message, 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [booting, notify, reload, revision]);
 
   if (loading && !home) {
     return (
@@ -170,7 +183,7 @@ export default function HomePage() {
             <strong>{home ? 'Aurora Hub' : 'Aurora'}</strong>
           </div>
           <p>{sections.length} 个片源</p>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={refresh}>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setReload((value) => value + 1)} disabled={loading}>
             <Clock3 size={14} /> 刷新
           </button>
         </footer>

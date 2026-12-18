@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.aurora.hub.data.validRating
 import com.aurora.hub.AppViewModel
 import com.aurora.hub.data.DetailVod
 import com.aurora.hub.data.FavoriteItem
@@ -86,24 +87,32 @@ fun PhoneDetailScreen(
     val base = viewModel.repository.baseUrl
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<DetailVod?>(null) }
+    var detail by remember(base, sourceId, vodId) {
+        mutableStateOf(viewModel.repository.cachedDetail(sourceId, vodId))
+    }
     var history by remember { mutableStateOf<HistoryItem?>(null) }
     var favorite by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember(base, sourceId, vodId) { mutableStateOf(detail == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var lineIndex by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(sourceId, vodId) {
-        loading = true
+    LaunchedEffect(base, sourceId, vodId) {
+        launch {
+            viewModel.repository.history().onSuccess { list ->
+                history = list.firstOrNull { it.key == "$sourceId:$vodId" }
+            }
+        }
+        launch {
+            viewModel.repository.favorites().onSuccess { list ->
+                favorite = list.any { it.key == "$sourceId:$vodId" }
+            }
+        }
         viewModel.repository.detail(sourceId, vodId)
-            .onSuccess { detail = it; lineIndex = 0 }
+            .onSuccess { data ->
+                detail = data
+                launch { detail = viewModel.repository.ratedDetail(sourceId, data) }
+            }
             .onFailure { error = it.message }
-        viewModel.repository.history().onSuccess { list ->
-            history = list.firstOrNull { it.key == "$sourceId:$vodId" }
-        }
-        viewModel.repository.favorites().onSuccess { list ->
-            favorite = list.any { it.key == "$sourceId:$vodId" }
-        }
         loading = false
     }
 
@@ -189,9 +198,9 @@ fun PhoneDetailScreen(
                 item {
                     Column(Modifier.padding(horizontal = 18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            data.score?.takeIf { it.isNotBlank() && it != "—" }?.let {
+                            data.score.validRating()?.let {
                                 Icon(Icons.Rounded.Star, null, tint = AuroraColors.GoldLight, modifier = Modifier.size(13.dp))
-                                Text(it, color = AuroraColors.GoldLight, fontSize = 11.sp)
+                                Text(if (data.doubanId != null) "豆瓣 $it" else it, color = AuroraColors.GoldLight, fontSize = 11.sp)
                             }
                             Text(
                                 listOfNotNull(data.year, data.typeName, data.area).joinToString(" · "),

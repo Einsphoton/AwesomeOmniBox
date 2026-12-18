@@ -49,6 +49,9 @@ const LEGACY_SOURCE_NAMES = new Set([
   'NO视频',
 ]);
 
+const RETIRED_BUILTIN_IDS = new Set(['rebang', 'jinpai']);
+const RETIRED_BUILTIN_PATHS = new Set(['影视/采集/热播.js', '影视/采集/金牌.js']);
+
 function migrate(raw: unknown): AuroraState {
   const base = initialState();
   if (!raw || typeof raw !== 'object') return base;
@@ -57,8 +60,7 @@ function migrate(raw: unknown): AuroraState {
   let history = Array.isArray(value.history) ? value.history : [];
   let favorites = Array.isArray(value.favorites) ? value.favorites : [];
 
-  // Remove the old default seed/import set exactly once. Custom sources with
-  // other names are left untouched; the current four builtins are unaffected.
+  // Remove the old default seed/import set exactly once.
   if (value.legacyCleanupVersion !== 1) {
     const removed = new Set(
       sources
@@ -69,6 +71,12 @@ function migrate(raw: unknown): AuroraState {
     history = history.filter((item) => !removed.has(item.sourceId));
     favorites = favorites.filter((item) => !removed.has(item.sourceId));
   }
+  // Retire bundled and known upstream copies while preserving library records.
+  sources = sources.filter((source) => {
+    if (source.builtin && RETIRED_BUILTIN_IDS.has(source.id)) return false;
+    const knownUpstream = source.repo?.toLowerCase() === 'silent1566/omnibox-spider';
+    return !(RETIRED_BUILTIN_PATHS.has(source.repoPath || '') && (source.builtin || knownUpstream));
+  });
 
   return {
     ...base,

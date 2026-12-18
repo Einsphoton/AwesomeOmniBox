@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.aurora.hub.AppViewModel
-import com.aurora.hub.data.SearchAggregate
 import com.aurora.hub.data.VodItem
 import com.aurora.hub.ui.common.EmptyPane
 import com.aurora.hub.ui.common.ErrorPane
@@ -70,8 +70,10 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
     val base = viewModel.repository.baseUrl
     val context = LocalContext.current
     val recentStore = remember { context.getSharedPreferences("aurora_searches", Context.MODE_PRIVATE) }
-    var query by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<SearchAggregate?>(null) }
+    var query by rememberSaveable(base) { mutableStateOf("") }
+    var result by remember(base) {
+        mutableStateOf(viewModel.repository.cachedSearch(query.trim()))
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeSource by remember { mutableStateOf("all") }
@@ -92,9 +94,8 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
         recentStore.edit().putString("list", next.joinToString("|")).apply()
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(base, query) {
         selectSource("all")
-        result = null
         val keyword = query.trim()
         if (keyword.isBlank()) {
             result = null
@@ -102,6 +103,11 @@ fun PhoneSearchScreen(viewModel: AppViewModel, nav: NavHostController) {
             loading = false
             return@LaunchedEffect
         }
+        val cached = viewModel.repository.cachedSearch(keyword)
+        result = cached
+        error = null
+        loading = false
+        if (cached != null) return@LaunchedEffect
         delay(380)
         loading = true
         viewModel.repository.search(keyword)

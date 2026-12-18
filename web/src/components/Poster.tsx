@@ -1,3 +1,4 @@
+import { validRating } from '../../../shared/rating';
 import { Link } from 'react-router-dom';
 import { Play } from 'lucide-react';
 import type { VodItem } from '../../../shared/api';
@@ -21,7 +22,7 @@ export default function Poster({ vod, rank, showSource, size = 'normal' }: Poste
         <SmartImage src={vod.vod_pic} alt={vod.vod_name} fallbackSeed={vod.vod_name} />
         <div className="poster__veil" />
         {typeof rank === 'number' && <span className="poster__rank">{String(rank).padStart(2, '0')}</span>}
-        {vod.vod_douban_score && vod.vod_douban_score !== '—' && (
+        {validRating(vod.vod_douban_score) && (
           <span className={`poster__score poster__score--${scoreTone(vod.vod_douban_score)}`}>
             {vod.vod_douban_score}
           </span>

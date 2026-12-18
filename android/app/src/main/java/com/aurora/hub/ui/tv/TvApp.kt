@@ -92,6 +92,15 @@ private fun TvShell(viewModel: AppViewModel) {
     }
 }
 
+internal fun NavHostController.openTvTab(route: String) {
+    if (currentDestination?.route == route) return
+    navigate(route) {
+        popUpTo(graph.startDestinationId) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
 @Composable
 private fun TvOnboarding(viewModel: AppViewModel, state: AppUiState) {
     var mode by remember { mutableStateOf(HubMode.LOCAL) }

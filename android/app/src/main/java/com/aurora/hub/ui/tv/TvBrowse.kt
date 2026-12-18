@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.aurora.hub.data.validRating
 import com.aurora.hub.AppViewModel
 import com.aurora.hub.data.FilterDef
 import com.aurora.hub.ui.common.AuroraImage
@@ -77,7 +78,7 @@ fun TvBrowseScreen(viewModel: AppViewModel, nav: NavHostController) {
             current = "browse",
             serverLabel = serverLabel,
             online = state.ready,
-            onNavigate = { route -> if (route != "browse") nav.navigate(route) },
+            onNavigate = nav::openTvTab,
         )
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.Bottom) {
@@ -233,7 +234,7 @@ private fun TvBrowseCard(
                         ),
                     ),
             )
-            if (!vod.score.isNullOrBlank() && vod.score != "0.0") {
+            if (vod.score.validRating() != null) {
                 Text(
                     "★ ${vod.score}",
                     color = AuroraColors.GoldLight,

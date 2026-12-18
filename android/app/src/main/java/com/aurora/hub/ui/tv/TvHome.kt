@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.aurora.hub.AppViewModel
-import com.aurora.hub.data.AggregatedHome
 import com.aurora.hub.data.HistoryItem
 import com.aurora.hub.data.VodItem
 import com.aurora.hub.ui.common.AuroraImage
@@ -76,29 +75,22 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val base = viewModel.repository.baseUrl
     val proxy = state.settings.imageProxy
-    var home by remember { mutableStateOf<AggregatedHome?>(null) }
+    val catalog by viewModel.home.collectAsStateWithLifecycle()
+    val home = catalog.data
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
-    var hero by remember { mutableStateOf<VodItem?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
+    var focusedHero by remember { mutableStateOf<VodItem?>(null) }
+    val hero = focusedHero ?: home?.featured?.firstOrNull()
+        ?: home?.sections?.firstOrNull { it.data.list.isNotEmpty() }?.data?.list?.firstOrNull()
     val playFocus = remember { FocusRequester() }
     val navFocus = remember { FocusRequester() }
     val firstCardFocus = remember { FocusRequester() }
     var stage by remember { mutableStateOf(0) }
     var firstRailFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(reload) {
-        loading = true
-        error = null
-        viewModel.repository.home()
-            .onSuccess { data ->
-                home = data
-                hero = data.featured.firstOrNull() ?: data.sections.firstOrNull()?.data?.list?.firstOrNull()
-            }
-            .onFailure { error = it.message }
+
+    LaunchedEffect(base) {
+        viewModel.loadHome()
         viewModel.repository.history().onSuccess { history = it.take(12) }
-        loading = false
     }
 
     val hasHero = hero != null
@@ -175,13 +167,13 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                 serverLabel = if (state.prefs.mode == com.aurora.hub.data.HubMode.LOCAL) "本机引擎" else state.prefs.serverUrl,
                 online = state.ready,
                 firstFocus = navFocus,
-                onNavigate = { route -> if (route != "home") nav.navigate(route) },
+                onNavigate = nav::openTvTab,
             )
 
             Spacer(Modifier.height(24.dp))
             when {
-                loading -> TvLoading("正在聚合片源…")
-                error != null -> ErrorPane(error ?: "加载失败") { reload += 1 }
+                catalog.loading && home == null -> TvLoading("正在聚合片源…")
+                catalog.error != null && home == null -> ErrorPane(catalog.error ?: "加载失败") { viewModel.loadHome(refresh = true) }
                 hero == null -> EmptyPane("还没有片源", "到设置里导入 OmniBox 脚本。")
                 else -> {
                     val vod = hero!!
@@ -252,7 +244,7 @@ fun TvHomeScreen(viewModel: AppViewModel, nav: NavHostController) {
                                         nav.navigate("detail/${Uri.encode(vod.sourceId ?: section.source.id)}/${Uri.encode(vod.vodId)}")
                                     },
                                     onFocused = { focusedVod ->
-                                        hero = focusedVod
+                                        focusedHero = focusedVod
                                         stage = 2
                                         firstRailFocused = section == sections.firstOrNull()
                                     },

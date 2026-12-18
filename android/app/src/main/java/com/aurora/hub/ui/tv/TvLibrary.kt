@@ -70,7 +70,7 @@ fun TvLibraryScreen(viewModel: AppViewModel, nav: NavHostController) {
             current = "library",
             serverLabel = if (state.prefs.mode == com.aurora.hub.data.HubMode.LOCAL) "本机引擎" else state.prefs.serverUrl,
             online = state.ready,
-            onNavigate = { route -> if (route != "library") nav.navigate(route) },
+            onNavigate = nav::openTvTab,
         )
         Spacer(Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.Bottom) {

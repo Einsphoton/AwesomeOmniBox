@@ -2,6 +2,7 @@ package com.aurora.hub
 
 import android.app.Application
 import android.util.Log
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurora.hub.data.AggregatedHome
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
@@ -45,6 +48,12 @@ data class AppUiState(
     val engineState: EngineState = EngineState.Idle,
 )
 
+data class HomeUiState(
+    val data: AggregatedHome? = null,
+    val loading: Boolean = true,
+    val error: String? = null,
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val playerSessionState = androidx.compose.runtime.mutableStateOf<PlayerSession?>(null)
     var playerSession: PlayerSession?
@@ -60,6 +69,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    private val _home = MutableStateFlow(HomeUiState())
+    val home: StateFlow<HomeUiState> = _home.asStateFlow()
+    private var homeJob: Job? = null
+    private var homeLoadedAt: Long? = null
+
+    fun loadHome(refresh: Boolean = false) {
+        if (!_state.value.ready) return
+        if (!refresh && (homeJob?.isActive == true ||
+                homeLoadedAt?.let { SystemClock.elapsedRealtime() - it < 5 * 60_000 } == true)) return
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
+            _home.update { it.copy(loading = true, error = null) }
+            var force = refresh
+            while (isActive) {
+                val data = repository.home(force).getOrElse { error ->
+                    _home.update { it.copy(loading = false, error = error.message ?: "加载片源失败") }
+                    return@launch
+                }
+                val hasContent = data.sections.any { it.data.list.isNotEmpty() }
+                if (!data.pending || hasContent) {
+                    _home.value = HomeUiState(data = data, loading = data.pending)
+                }
+                if (!data.pending) {
+                    homeLoadedAt = SystemClock.elapsedRealtime()
+                    return@launch
+                }
+                force = false
+                delay(if (hasContent) 1200 else 500)
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -104,6 +145,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun connect(prefs: AppPrefs) {
+        homeJob?.cancel()
+        homeLoadedAt = null
+        _home.value = HomeUiState()
         _state.update { it.copy(connecting = true, error = null, ready = false) }
         val result = repository.connect(prefs)
         if (result.isFailure) {
@@ -116,9 +160,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val health = repository.health().getOrNull()
-        val settings = repository.settings().getOrNull()
-        val sources = repository.sources().getOrNull()
+        val health = result.getOrThrow()
+        val (settings, sources) = coroutineScope {
+            val settingsRequest = async { repository.settings().getOrNull() }
+            val sourcesRequest = async { repository.sources().getOrNull() }
+            settingsRequest.await() to sourcesRequest.await()
+        }
         _state.update {
             it.copy(
                 connecting = false,
@@ -129,6 +176,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 error = null,
             )
         }
+        loadHome()
     }
 
     fun openPlayer(detail: DetailVod, sourceId: String, lineIndex: Int, episodeIndex: Int, startPosition: Long = 0) {
@@ -217,7 +265,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSources() {
         viewModelScope.launch {
             val sources = repository.sources().getOrNull() ?: return@launch
+            val oldCatalog = _state.value.sources.map { Triple(it.id, it.enabled, it.updatedAt) }
             _state.update { it.copy(sources = sources) }
+            if (oldCatalog != sources.map { Triple(it.id, it.enabled, it.updatedAt) }) {
+                repository.clearCatalogCache()
+                homeJob?.cancel()
+                homeLoadedAt = null
+                _home.value = HomeUiState()
+                loadHome()
+            }
         }
     }
 

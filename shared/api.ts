@@ -44,6 +44,7 @@ export interface VodItem {
   vod_year?: string;
   vod_area?: string;
   vod_douban_score?: string;
+  vod_douban_id?: string;
   vod_subtitle?: string;
   vod_tag?: string;
   vod_backdrop?: string;
@@ -199,10 +200,16 @@ export interface HomeSection {
   error?: string;
 }
 
+export interface DoubanRating {
+  score: string;
+  doubanId: string;
+}
+
 export interface AggregatedHome {
   sections: HomeSection[];
   featured: VodItem[];
   generatedAt: string;
+  pending?: boolean;
 }
 
 export interface SearchSourceResult {

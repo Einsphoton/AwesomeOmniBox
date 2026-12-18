@@ -43,9 +43,10 @@ curl -X POST http://127.0.0.1:8080/api/sources/import \
 
 | 方法 | 路径 | 参数 |
 |---|---|---|
-| GET | `/api/home` | `refresh=1`，可选 `source=id` 只看单源 |
+| GET | `/api/home` | `refresh=1`，可选 `source=id` 只看单源，`progressive=1` 返回已有片源并通过 `pending` 指示后台刷新 |
 | GET | `/api/category` | `source, categoryId, page, filters`（filters 为 JSON 字符串） |
 | GET | `/api/detail` | `source, id` |
+| GET | `/api/rating` | `source, id`，匹配后返回 `rating: { score, doubanId }`，缺失时为 `null` |
 | GET | `/api/search` | `q`；传 `source` 时只搜该源 |
 | POST | `/api/play` | `{ source, playId, flag? }` |
 

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.aurora.hub.data.AggregatedHome
 import com.aurora.hub.data.AuroraRepository
 import com.aurora.hub.data.CategoryPayload
 import com.aurora.hub.data.HomePayload
@@ -54,69 +55,100 @@ private class BrowseCatalog(
 
 @Composable
 internal fun rememberBrowseState(repository: AuroraRepository, sourceIds: List<String>): BrowseState {
-    var selectedId by rememberSaveable { mutableStateOf("") }
-    var refreshCount by remember { mutableStateOf(0) }
-    val requestedId = selectedId.takeIf { it in sourceIds }
-    // Changes to the request discard the previous catalog and its category queries together.
-    val requestSources = requestedId?.let { listOf(it) } ?: sourceIds
     val baseUrl = repository.baseUrl
-    var catalog by remember(baseUrl, requestedId, requestSources, refreshCount) {
-        mutableStateOf<BrowseCatalog?>(null)
+    var selectedId by rememberSaveable(baseUrl) { mutableStateOf("") }
+    var selectedCategory by rememberSaveable(baseUrl, selectedId) { mutableStateOf<String?>(null) }
+    var page by rememberSaveable(baseUrl, selectedId) { mutableStateOf(1) }
+    var filters by rememberSaveable(baseUrl, selectedId) { mutableStateOf(hashMapOf<String, String>()) }
+    var refreshCount by remember { mutableStateOf(0) }
+    var appliedRefresh by remember { mutableStateOf(0) }
+    var appliedCategoryRefresh by remember { mutableStateOf(0) }
+    val requestedId = selectedId.takeIf { it in sourceIds }
+    val requestSources = requestedId?.let { listOf(it) } ?: sourceIds
+    var catalog by remember(baseUrl, requestedId, requestSources) {
+        mutableStateOf(requestSources.firstNotNullOfOrNull { sourceId ->
+            repository.cachedSourceHome(sourceId)?.catalogFor(sourceId)
+                ?.takeIf { requestedId != null || it.hasVideos }
+        })
     }
+
     LaunchedEffect(baseUrl, requestedId, requestSources, refreshCount) {
-        catalog = when {
+        val refresh = refreshCount != appliedRefresh
+        appliedRefresh = refreshCount
+        val next = when {
             requestSources.isEmpty() -> null
-            requestSources.size == 1 -> repository.loadBrowseCatalog(requestSources.single(), refreshCount > 0)
-            else -> repository.findBrowseCatalog(requestSources, refreshCount > 0)
+            requestSources.size == 1 -> repository.loadBrowseCatalog(requestSources.single(), refresh)
+            else -> catalog?.takeIf { !refresh && it.hasVideos }
+                ?: repository.findBrowseCatalog(requestSources, refresh)
+        }
+        catalog = next
+        if (selectedId != next?.sourceId && !next?.sourceId.isNullOrEmpty() && next?.hasVideos == true) {
+            selectedId = next.sourceId
         }
     }
 
-    var query by remember(catalog) { mutableStateOf(catalog?.query ?: BrowseQuery()) }
-    val activeCatalog = catalog
-    val sourceId = activeCatalog?.sourceId ?: requestedId.orEmpty()
-    var category by remember(activeCatalog, query) {
-        mutableStateOf(activeCatalog?.category?.takeIf { query == activeCatalog.query })
+    val sourceId = catalog?.sourceId ?: requestedId.orEmpty()
+    val categoryId = selectedCategory ?: catalog?.query?.categoryId.orEmpty()
+    var category by remember(baseUrl, sourceId, categoryId, page, filters) {
+        mutableStateOf(
+            repository.cachedCategory(sourceId, categoryId, page, filters)?.let { Result.success(it) }
+                ?: catalog?.category?.takeIf { catalog?.query == BrowseQuery(categoryId, page, filters) },
+        )
     }
-    LaunchedEffect(activeCatalog, query) {
-        if (activeCatalog != null && query.categoryId.isNotEmpty() && category == null) {
-            category = repository.category(sourceId, query.categoryId, query.page, query.filters)
+    LaunchedEffect(baseUrl, sourceId, categoryId, page, filters, refreshCount) {
+        val refresh = refreshCount != appliedCategoryRefresh
+        appliedCategoryRefresh = refreshCount
+        if (sourceId.isNotEmpty() && categoryId.isNotEmpty() && (refresh || category == null)) {
+            val result = repository.category(sourceId, categoryId, page, filters, refresh)
+            if (result.isSuccess || category == null) category = result
         }
     }
 
     return BrowseState(
         sourceId = sourceId,
-        home = activeCatalog?.home,
-        categoryId = query.categoryId,
-        filters = query.filters,
-        page = query.page,
+        home = catalog?.home,
+        categoryId = categoryId,
+        filters = filters,
+        page = page,
         payload = category?.getOrNull(),
-        loading = activeCatalog == null || (query.categoryId.isNotEmpty() && category == null),
-        error = activeCatalog?.error ?: category?.exceptionOrNull()?.message,
+        loading = catalog == null || (categoryId.isNotEmpty() && category == null),
+        error = catalog?.error ?: category?.exceptionOrNull()?.message,
         selectSource = { selectedId = it },
-        selectCategory = { if (query.categoryId != it) query = BrowseQuery(categoryId = it) },
-        selectFilters = { query = query.copy(page = 1, filters = it) },
-        selectPage = { query = query.copy(page = it) },
+        selectCategory = {
+            if (categoryId != it) {
+                selectedCategory = it
+                page = 1
+                filters = hashMapOf()
+            }
+        },
+        selectFilters = {
+            page = 1
+            filters = HashMap(it)
+        },
+        selectPage = { page = it },
         refresh = { refreshCount += 1 },
     )
 }
 
-private suspend fun AuroraRepository.loadBrowseCatalog(sourceId: String, refresh: Boolean): BrowseCatalog {
-    val section = home(sourceId, refresh).getOrElse {
-        return BrowseCatalog(sourceId, error = it.message ?: "片源加载失败")
-    }.sections.firstOrNull { it.source.id == sourceId }
+private fun AggregatedHome.catalogFor(sourceId: String): BrowseCatalog {
+    val section = sections.firstOrNull { it.source.id == sourceId }
         ?: return BrowseCatalog(sourceId, error = "服务没有返回该片源的数据")
     section.error?.takeIf { it.isNotBlank() }?.let { return BrowseCatalog(sourceId, error = it) }
-
     val home = section.data
-    val defaultCategory = home.categories.firstOrNull { it.typeId == "all" } ?: home.categories.firstOrNull()
-    if (defaultCategory == null) return BrowseCatalog(sourceId, home)
+    if (home.list.isNotEmpty()) return BrowseCatalog(sourceId, home)
+    val category = home.categories.firstOrNull { it.typeId == "all" } ?: home.categories.firstOrNull()
+    return BrowseCatalog(sourceId, home, BrowseQuery(categoryId = category?.typeId.orEmpty()))
+}
 
-    val categoryId = defaultCategory.typeId
-    val firstPage = category(sourceId, categoryId, 1)
-    if (firstPage.getOrNull()?.list.isNullOrEmpty() && home.list.isNotEmpty()) {
-        return BrowseCatalog(sourceId, home)
+private suspend fun AuroraRepository.loadBrowseCatalog(sourceId: String, refresh: Boolean): BrowseCatalog {
+    val response = sourceHome(sourceId, refresh).getOrElse {
+        return cachedSourceHome(sourceId)?.catalogFor(sourceId)
+            ?: BrowseCatalog(sourceId, error = it.message ?: "片源加载失败")
     }
-    return BrowseCatalog(sourceId, home, BrowseQuery(categoryId), firstPage)
+    val catalog = response.catalogFor(sourceId)
+    val categoryId = catalog.query.categoryId
+    if (categoryId.isEmpty()) return catalog
+    return BrowseCatalog(sourceId, catalog.home, catalog.query, category(sourceId, categoryId, 1))
 }
 
 private suspend fun AuroraRepository.findBrowseCatalog(sourceIds: List<String>, refresh: Boolean): BrowseCatalog {

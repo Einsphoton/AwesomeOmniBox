@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
+import com.aurora.hub.data.validRating
 import com.aurora.hub.data.VodItem
 import com.aurora.hub.ui.theme.AuroraColors
 import java.net.URLEncoder
@@ -183,7 +184,7 @@ fun VodPoster(
                         ),
                     ),
             )
-            if (!vod.score.isNullOrBlank() && vod.score != "—") {
+            if (vod.score.validRating() != null) {
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)
