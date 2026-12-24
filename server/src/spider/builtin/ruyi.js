@@ -1,7 +1,7 @@
 // @name 如意资源
 // @author
 // @description 刮削：支持，弹幕：支持，嗅探：支持，类型筛选：支持
-// @version 1.0.2
+// @version 1.0.3
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/如意资源.js
 
 const OmniBox = require("omnibox_sdk");
@@ -11,9 +11,9 @@ const OmniBox = require("omnibox_sdk");
  */
 const ruyiConfig = {
   apiUrls: [
-    "https://cj.rycjapi.com/api.php/provide/vod",
-    "https://cj.rytvapi.com/api.php/provide/vod",
-    "https://bycj.rytvapi.com/api.php/provide/vod"
+    "https://cj.rytvapi.com/api.php/provide/vod/",
+    "https://bycj.rytvapi.com/api.php/provide/vod/",
+    "https://cj.rycjapi.com/api.php/provide/vod/"
   ],
   imgHosts: ["https://ps.ryzypics.com", "https://ry-pic.com", "https://img.lzzyimg.com"],
   danmuApi: process.env.DANMU_API || "",
@@ -23,8 +23,7 @@ const ruyiConfig = {
     'Accept-Language': 'zh-CN,zh;q=0.9',
     'Referer': 'https://cj.rycjapi.com/'
   },
-  timeout: 15000,
-  batchSize: 20
+  timeout: 5000
 };
 
 // 硬编码的分类数据
@@ -105,7 +104,6 @@ let initialized = false;
 let classes = null;
 let filters = null;
 let subClassMap = null;
-const detailCache = new Map();
 
 /**
  * 日志工具函数
@@ -146,57 +144,34 @@ const decodeMeta = (str) => {
 /**
  * 发送HTTP请求
  */
-async function request(url, options = {}) {
-  if (url && url.startsWith('http')) {
+async function requestCatalog(params) {
+  const query = new URLSearchParams(params);
+  let lastError;
+  for (const apiUrl of ruyiConfig.apiUrls) {
     try {
-      const response = await OmniBox.request(url, {
-        method: options.method || "GET",
-        headers: options.headers || ruyiConfig.headers,
-        timeout: options.timeout || ruyiConfig.timeout,
-        body: options.body
-      });
-      if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`);
-      return JSON.parse(response.body);
-    } catch (error) {
-      logError(`请求失败: ${url}`, error);
-      throw error;
-    }
-  }
-
-  let lastError = null;
-  for (let i = 0; i < ruyiConfig.apiUrls.length; i++) {
-    const apiUrl = ruyiConfig.apiUrls[i];
-    try {
-      let requestUrl = apiUrl;
-      if (options.params) {
-        const params = new URLSearchParams(options.params);
-        requestUrl = `${apiUrl}?${params.toString()}`;
-      }
-
-      const response = await OmniBox.request(requestUrl, {
-        method: options.method || "GET",
-        headers: options.headers || ruyiConfig.headers,
-        timeout: options.timeout || ruyiConfig.timeout,
-        body: options.body
+      const response = await OmniBox.request(`${apiUrl}?${query}`, {
+        headers: ruyiConfig.headers,
+        timeout: ruyiConfig.timeout
       });
       if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`);
       const data = JSON.parse(response.body);
-      if (i > 0) logInfo(`切换到备用API: ${apiUrl}`);
+      if (Number(data?.code) !== 1 || !Array.isArray(data.list)) {
+        throw new Error('目录格式异常');
+      }
       return data;
     } catch (error) {
       lastError = error;
       logWarn(`API ${apiUrl} 请求失败: ${error.message}`);
-      continue;
     }
   }
-  throw lastError || new Error("所有API都请求失败");
+  throw new Error(`如意资源采集接口暂时无法连接：${lastError.message}`);
 }
 
 /**
  * 获取完整图片 URL
  */
 const getPicUrl = (path) => {
-  if (!path) return '';
+  if (typeof path !== 'string') return '';
   if (path === '<nil>' || path === 'nil' || path === 'null') return '';
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
   if (path.startsWith('/')) return `${ruyiConfig.imgHosts[0]}${path}`;
@@ -212,88 +187,12 @@ const formatList = (data) => {
   return data.filter(i => i && i.vod_id && String(i.vod_id) !== '0').map(i => ({
     vod_id: String(i.vod_id),
     vod_name: i.vod_name || '未知标题',
-    vod_pic: '',
+    vod_pic: getPicUrl(i.vod_pic) || getPicUrl(i.vod_img) || getPicUrl(i.pic),
     vod_remarks: i.vod_remarks || (i.vod_year ? `${i.vod_year}` : ''),
     vod_year: i.vod_year || '',
     type_id: String(i.type_id || '')
   }));
 };
-
-/**
- * 批量获取视频封面
- */
-async function batchGetCovers(videoIds) {
-  if (!videoIds || videoIds.length === 0) return new Map();
-
-  const resultMap = new Map();
-  const uncachedIds = [];
-
-  for (const id of videoIds) {
-    if (detailCache.has(id)) {
-      resultMap.set(id, detailCache.get(id));
-    } else {
-      uncachedIds.push(id);
-    }
-  }
-
-  if (uncachedIds.length === 0) return resultMap;
-
-  for (let i = 0; i < uncachedIds.length; i += ruyiConfig.batchSize) {
-    const batch = uncachedIds.slice(i, i + ruyiConfig.batchSize);
-    try {
-      const res = await request('', { params: { ac: 'videolist', ids: batch.join(',') } });
-
-      if (Array.isArray(res.list)) {
-        for (const item of res.list) {
-          if (!item || typeof item !== 'object') continue;
-          const vodId = String(item.vod_id);
-
-          let pic = '';
-          if (item.vod_pic && item.vod_pic !== '<nil>') pic = getPicUrl(item.vod_pic);
-          else if (item.vod_img && item.vod_img !== '<nil>') pic = getPicUrl(item.vod_img);
-          else if (item.pic && item.pic !== '<nil>') pic = getPicUrl(item.pic);
-
-          detailCache.set(vodId, pic);
-          resultMap.set(vodId, pic);
-        }
-      }
-    } catch (error) {
-      logError(`批量获取封面失败`, error);
-    }
-  }
-
-  return resultMap;
-}
-
-/**
- * 补全视频封面
- */
-async function enrichCovers(videos) {
-  if (!Array.isArray(videos) || videos.length === 0) return videos;
-
-  const needCoverIds = [];
-  const videoMap = new Map();
-
-  for (const video of videos) {
-    if (!video.vod_pic || video.vod_pic === '') {
-      needCoverIds.push(video.vod_id);
-      videoMap.set(video.vod_id, video);
-    }
-  }
-
-  if (needCoverIds.length === 0) return videos;
-
-  const coversMap = await batchGetCovers(needCoverIds);
-
-  for (const [vodId, pic] of coversMap) {
-    const video = videoMap.get(vodId);
-    if (video && pic) {
-      video.vod_pic = pic;
-    }
-  }
-
-  return videos;
-}
 
 /**
  * 解析播放源
@@ -463,175 +362,40 @@ const initialize = () => {
  * 首页和分类功能
  * ============================================================================ */
 
-const getHomeContent = () => {
+async function home() {
   const { classes, filters } = initialize();
-  return { class: classes, filters: filters };
-};
-
-/**
- * 获取分类视频列表
- */
-const getCategoryList = async (tid, pg = 1, extend = {}) => {
-  try {
-    logInfo('获取分类列表', { tid, pg, extend });
-
-    const { subClassMap } = initialize();
-    const subClassIds = subClassMap.get(tid) || [];
-
-    let targetTypeId = tid;
-
-    if (extend.type && extend.type !== '') {
-      targetTypeId = extend.type;
-    } else if (subClassIds.length > 0) {
-      targetTypeId = subClassIds[0];
-    }
-
-    const params = { ac: 'list', t: targetTypeId, pg: pg, pagesize: 20 };
-    const res = await request('', { params });
-
-    let list = formatList(res.list || []);
-    list = await enrichCovers(list);
-
-    logInfo('分类列表获取成功', { count: list.length, page: pg, totalPages: res.pagecount });
-
-    return {
-      list: list,
-      page: parseInt(pg),
-      pagecount: res.pagecount || 1,
-      limit: 20
-    };
-  } catch (e) {
-    logError('获取分类列表失败', e);
-    return { list: [], page: pg, pagecount: pg, limit: 20 };
-  }
-};
-
-const getRecommendList = async () => {
-  try {
-    const res = await request('', { params: { ac: 'list', pg: 1, pagesize: 20 } });
-    let list = formatList(res.list || []);
-    list = await enrichCovers(list);
-    logInfo('首页推荐获取成功', { count: list.length });
-    return list;
-  } catch (e) {
-    logError('获取首页推荐失败', e);
-    return [];
-  }
-};
-
-/* ============================================================================
- * 刮削相关函数
- * ============================================================================ */
-
-async function batchGetVideoDetailsForScraping(videoIds) {
-  if (!videoIds || videoIds.length === 0) return new Map();
-
-  const resultMap = new Map();
-  const uncachedIds = [];
-
-  for (const id of videoIds) {
-    if (detailCache.has(id)) {
-      resultMap.set(id, detailCache.get(id));
-    } else {
-      uncachedIds.push(id);
-    }
-  }
-
-  if (uncachedIds.length === 0) return resultMap;
-
-  for (let i = 0; i < uncachedIds.length; i += ruyiConfig.batchSize) {
-    const batch = uncachedIds.slice(i, i + ruyiConfig.batchSize);
-    try {
-      const res = await request('', { params: { ac: 'videolist', ids: batch.join(',') } });
-
-      if (Array.isArray(res.list)) {
-        for (const item of res.list) {
-          if (!item || typeof item !== 'object') continue;
-          const vodId = String(item.vod_id);
-
-          const detail = {
-            vod_pic: getPicUrl(item.vod_pic),
-            vod_year: item.vod_year || '',
-            vod_area: item.vod_area || '',
-            type_name: item.type_name || '',
-            type_id: String(item.type_id || ''),
-            vod_actor: item.vod_actor || '',
-            vod_director: item.vod_director || '',
-            vod_content: item.vod_content || ''
-          };
-
-          detailCache.set(vodId, detail);
-          resultMap.set(vodId, detail);
-        }
-      }
-    } catch (error) {
-      logError(`批量获取详情失败`, error);
-    }
-  }
-  return resultMap;
+  const res = await requestCatalog({ ac: 'detail', pg: 1, pagesize: 20 });
+  return { class: classes, filters, list: formatList(res.list) };
 }
 
-/* ============================================================================
- * OmniBox 接口实现
- * ============================================================================ */
-
-async function home(params) {
-  try {
-    const homeData = getHomeContent();
-    const recommendList = await getRecommendList();
-    return { class: homeData.class, filters: homeData.filters, list: recommendList };
-  } catch (error) {
-    logError('获取首页数据失败', error);
-    return { class: [], filters: {}, list: [] };
-  }
+async function category({ categoryId, page = 1, filters = {} }) {
+  if (!categoryId) throw new Error("分类ID不能为空");
+  const { subClassMap, filters: allFilters } = initialize();
+  const targetTypeId = filters.type || subClassMap.get(categoryId)?.[0] || categoryId;
+  const res = await requestCatalog({ ac: 'detail', t: targetTypeId, pg: page, pagesize: 20 });
+  const result = {
+    list: formatList(res.list),
+    page: Number(page),
+    pagecount: res.pagecount || 1,
+    limit: 20,
+    total: res.total || 0
+  };
+  if (Number(page) === 1) result.filters = allFilters[categoryId] || [];
+  return result;
 }
 
-async function category(params) {
-  try {
-    const categoryId = params.categoryId;
-    const page = params.page || 1;
-    const filters = params.filters || {};
+async function search({ keyword, wd, page = 1 }) {
+  const query = (keyword || wd || '').trim();
+  if (!query) return { page: 1, pagecount: 0, list: [] };
 
-    if (!categoryId) throw new Error("分类ID不能为空");
-
-    const result = await getCategoryList(categoryId, page, filters);
-
-    if (page === 1) {
-      const { filters: allFilters } = initialize();
-      result.filters = allFilters[categoryId] || [];
-    }
-
-    return result;
-  } catch (error) {
-    logError('获取分类数据失败', error);
-    return { page: 1, pagecount: 0, list: [] };
-  }
-}
-
-async function search(params) {
-  try {
-    const keyword = params.keyword || params.wd || "";
-    const page = params.page || 1;
-
-    if (!keyword) return { page: 1, pagecount: 0, list: [] };
-
-    const res = await request('', { params: { ac: 'list', wd: keyword, pg: page, pagesize: 30 } });
-    let list = formatList(res.list || []);
-
-    const searchKeyword = keyword.trim().toLowerCase();
-    list = list.filter(item => (item.vod_name || '').toLowerCase().includes(searchKeyword));
-    list = await enrichCovers(list);
-
-    return {
-      list: list.slice(0, 20),
-      page: parseInt(page),
-      pagecount: res.pagecount || 1,
-      total: res.total || 0
-    };
-  } catch (error) {
-    logError('搜索视频失败', error);
-    return { page: 1, pagecount: 0, list: [] };
-  }
+  const res = await requestCatalog({ ac: 'detail', wd: query, pg: page, pagesize: 30 });
+  const list = formatList(res.list).filter(item => item.vod_name.toLowerCase().includes(query.toLowerCase()));
+  return {
+    list: list.slice(0, 20),
+    page: Number(page),
+    pagecount: res.pagecount || 1,
+    total: res.total || 0
+  };
 }
 
 async function detail(params, context) {
@@ -639,7 +403,7 @@ async function detail(params, context) {
     const videoId = params.videoId;
     if (!videoId) throw new Error("视频ID不能为空");
 
-    const res = await request('', { params: { ac: 'videolist', ids: videoId } });
+    const res = await requestCatalog({ ac: 'videolist', ids: videoId });
 
     let vod = null;
     if (res.list && res.list.length > 0) {

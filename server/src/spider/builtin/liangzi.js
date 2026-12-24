@@ -1,27 +1,39 @@
 // @name 量子资源
 // @author Aurora
 // @description 量子公开采集接口，支持电影、电视剧、搜索与 HLS 直链
-// @version 1.0.0
+// @version 1.0.1
 // @indexs 1
 
 const OmniBox = require("omnibox_sdk");
 const runner = require("spider_runner");
 
-const SITE_API = process.env.SITE_API?.trim() || "https://cj.lziapi.com/api.php/provide/vod/";
+const SITE_API = process.env.SITE_API?.trim();
+const SITE_APIS = SITE_API ? [SITE_API] : [
+    "https://lzzyapi.com/api.php/provide/vod/",
+    "https://cj.lziapi.com/api.php/provide/vod/",
+];
 
 async function requestCatalog(params) {
-    const url = new URL(SITE_API);
-    for (const [key, value] of Object.entries(params)) {
-        url.searchParams.set(key, String(value));
+    let lastError;
+    for (const endpoint of SITE_APIS) {
+        try {
+            const url = new URL(endpoint);
+            for (const [key, value] of Object.entries(params)) {
+                url.searchParams.set(key, String(value));
+            }
+            const response = await OmniBox.request(url.toString(), { timeout: SITE_API ? 8000 : 6500 });
+            if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`);
+            const data = JSON.parse(response.body);
+            if (Number(data?.code) !== 1 || !Array.isArray(data.list)) {
+                throw new Error("目录格式异常");
+            }
+            return data;
+        } catch (error) {
+            lastError = error;
+            OmniBox.log("warn", `[量子资源] ${endpoint} 请求失败：${error.message}`);
+        }
     }
-
-    const response = await OmniBox.request(url.toString(), { method: "GET", timeout: 8000 });
-    if (response.statusCode !== 200) throw new Error(`量子资源请求失败（HTTP ${response.statusCode}）`);
-    const data = JSON.parse(response.body);
-    if (Number(data?.code) !== 1 || !Array.isArray(data.list)) {
-        throw new Error("量子资源返回的目录格式异常");
-    }
-    return data;
+    throw new Error(`量子资源采集接口暂时无法连接：${lastError.message}`);
 }
 
 function formatCard(item) {
