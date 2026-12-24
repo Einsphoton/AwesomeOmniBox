@@ -74,6 +74,12 @@ cd android
 - 收藏 / 观看进度
 - 搜索与首页聚合
 
+## 应用更新
+
+手机和电视端启动时会检查 GitHub 的最新正式发布。发现新版 APK 时，可以在提示中打开下载链接。也可以从「设置 → 应用更新」手动检查。
+
+发布新版本时，递增 `android/app/build.gradle.kts` 的 `versionCode`，并让 `versionName` 与 GitHub 标签对应，例如 `1.1.5` 对应 `v1.1.5`。标签构建会将 APK 上传到 GitHub Release。
+
 ## 手动安装
 
 ```bash

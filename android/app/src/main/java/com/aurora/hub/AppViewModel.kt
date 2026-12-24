@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurora.hub.data.AggregatedHome
+import com.aurora.hub.data.AppUpdate
+import com.aurora.hub.data.AppUpdateClient
 import com.aurora.hub.data.AppPrefs
 import com.aurora.hub.data.AuroraRepository
 import com.aurora.hub.data.HealthInfo
@@ -21,6 +23,7 @@ import com.aurora.hub.data.CastSendResult
 import com.aurora.hub.cast.CastNetwork
 import com.aurora.hub.engine.EngineState
 import com.aurora.hub.engine.LocalEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +57,15 @@ data class HomeUiState(
     val error: String? = null,
 )
 
+sealed class AppUpdateState(val message: String? = null) {
+    data object Idle : AppUpdateState()
+    data object Checking : AppUpdateState("正在检查更新…")
+    data object Current : AppUpdateState("已是最新版本")
+    data object Failed : AppUpdateState("暂时无法检查更新，请稍后重试")
+    data class Available(val update: AppUpdate, val showPrompt: Boolean = true) :
+        AppUpdateState("发现新版本 v${update.version}")
+}
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val playerSessionState = androidx.compose.runtime.mutableStateOf<PlayerSession?>(null)
     var playerSession: PlayerSession?
@@ -72,6 +84,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _home = MutableStateFlow(HomeUiState())
     val home: StateFlow<HomeUiState> = _home.asStateFlow()
+    private val _appUpdate = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdate: StateFlow<AppUpdateState> = _appUpdate.asStateFlow()
     private var homeJob: Job? = null
     private var homeLoadedAt: Long? = null
 
@@ -103,6 +117,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        checkAppUpdate()
         viewModelScope.launch {
             val prefs = settingsStore.prefs.first()
             _state.update { it.copy(prefs = prefs, onboarding = !prefs.onboarded) }
@@ -111,6 +126,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             localEngine.state.collect { engine ->
                 _state.update { it.copy(engineState = engine) }
+            }
+        }
+    }
+
+    fun onAppUpdateClick() {
+        val update = _appUpdate.value
+        if (update is AppUpdateState.Available) {
+            _appUpdate.value = update.copy(showPrompt = true)
+        } else {
+            checkAppUpdate(manual = true)
+        }
+    }
+
+    fun dismissAppUpdate() {
+        val update = _appUpdate.value as? AppUpdateState.Available ?: return
+        _appUpdate.value = update.copy(showPrompt = false)
+    }
+
+    private fun checkAppUpdate(manual: Boolean = false) {
+        if (_appUpdate.value == AppUpdateState.Checking) return
+        _appUpdate.value = AppUpdateState.Checking
+        viewModelScope.launch {
+            _appUpdate.value = try {
+                val update = AppUpdateClient.check(BuildConfig.VERSION_NAME)
+                if (update == null) AppUpdateState.Current else AppUpdateState.Available(update)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("AuroraUpdate", "GitHub release check failed", error)
+                if (manual) AppUpdateState.Failed else AppUpdateState.Idle
             }
         }
     }

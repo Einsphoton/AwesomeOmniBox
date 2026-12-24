@@ -14,6 +14,7 @@ import com.aurora.hub.ui.phone.PhoneApp
 import com.aurora.hub.ui.theme.AuroraTheme
 import com.aurora.hub.cast.CastBus
 import com.aurora.hub.cast.CastReceiver
+import com.aurora.hub.ui.common.AppUpdatePrompt
 import com.aurora.hub.ui.tv.TvApp
 
 class MainActivity : ComponentActivity() {
@@ -57,6 +58,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     PhoneApp(viewModel)
                 }
+                AppUpdatePrompt(viewModel, tv)
             }
         }
     }

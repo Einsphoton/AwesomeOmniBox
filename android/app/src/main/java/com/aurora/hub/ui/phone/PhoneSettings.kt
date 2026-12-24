@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.aurora.hub.AppUpdateState
 import com.aurora.hub.AppViewModel
+import com.aurora.hub.BuildConfig
 import com.aurora.hub.data.HubMode
 import com.aurora.hub.data.PublicSettings
 import com.aurora.hub.data.SourceInfo
@@ -67,6 +69,7 @@ import com.aurora.hub.ui.theme.AuroraColors
 @Composable
 fun PhoneSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val appUpdate by viewModel.appUpdate.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var editingServer by remember { mutableStateOf(false) }
     var editingEnvOf by remember { mutableStateOf<SourceInfo?>(null) }
@@ -119,6 +122,23 @@ fun PhoneSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
                 )
                 TextButton(onClick = { viewModel.refreshHealth() }) {
                     Text("刷新状态", color = AuroraColors.GoldLight, fontSize = 10.sp)
+                }
+            }
+        }
+        item {
+            SettingsCard(title = "应用更新", icon = Icons.Rounded.Refresh) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("当前版本 v${BuildConfig.VERSION_NAME}", color = AuroraColors.Ink, fontSize = 13.sp)
+                        appUpdate.message?.let { Text(it, color = AuroraColors.Muted, fontSize = 10.sp) }
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::onAppUpdateClick,
+                        enabled = appUpdate != AppUpdateState.Checking,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(if (appUpdate is AppUpdateState.Available) "查看更新" else "检查更新", fontSize = 10.sp)
+                    }
                 }
             }
         }

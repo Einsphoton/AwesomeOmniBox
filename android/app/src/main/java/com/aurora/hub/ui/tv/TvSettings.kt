@@ -41,7 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.aurora.hub.AppUpdateState
 import com.aurora.hub.AppViewModel
+import com.aurora.hub.BuildConfig
 import com.aurora.hub.data.HubMode
 import com.aurora.hub.data.SourceInfo
 import com.aurora.hub.ui.theme.AuroraColors
@@ -49,6 +51,7 @@ import com.aurora.hub.ui.theme.AuroraColors
 @Composable
 fun TvSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val appUpdate by viewModel.appUpdate.collectAsStateWithLifecycle()
     var reload by remember { mutableStateOf(0) }
 
     LaunchedEffect(reload) { viewModel.refreshSources() }
@@ -104,6 +107,21 @@ fun TvSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
                 }
             }
             item {
+                TvSettingsCard("应用更新") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("当前版本 v${BuildConfig.VERSION_NAME}", color = AuroraColors.Ink, fontSize = 13.sp)
+                            appUpdate.message?.let { Text(it, color = AuroraColors.Muted, fontSize = 10.sp) }
+                        }
+                        TvActionButton(
+                            if (appUpdate is AppUpdateState.Available) "查看更新" else "检查更新",
+                            primary = false,
+                            onClick = viewModel::onAppUpdateClick,
+                        )
+                    }
+                }
+            }
+            item {
                 TvSettingsCard("播放与外观") {
                     TvToggleRow("自动连播", state.settings.playback.autoPlayNext) { value ->
                         viewModel.updateSettings(mapOf("playback" to mapOf("autoPlayNext" to value)))
@@ -133,7 +151,7 @@ fun TvSettingsScreen(viewModel: AppViewModel, nav: NavHostController) {
             }
             item {
                 Column(Modifier.padding(top = 14.dp)) {
-                    Text("AURORA TV · v${state.health?.version ?: "1.0.0"}", color = AuroraColors.Gold, fontSize = 8.sp, letterSpacing = 2.sp)
+                    Text("AURORA TV", color = AuroraColors.Gold, fontSize = 8.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.height(5.dp))
                     Text(
                         "深度片源管理（导入仓库、环境变量、聚合搜索开关）请在手机端或网页端完成；电视端专注浏览与播放。",
