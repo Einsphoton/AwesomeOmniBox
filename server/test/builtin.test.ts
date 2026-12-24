@@ -15,11 +15,13 @@ describe('builtin spider sources', () => {
     expect(script).toContain('omnibox_sdk');
   });
 
-  it('bundles the selected comprehensive, Japanese anime and Hong Kong film sources', () => {
-    expect(BUILTIN_DEFINITIONS.map((item) => item.name)).toEqual(['电影天堂', '荐片APP', 'girigiri爱动漫', '毒舌03', 'HDmoli']);
+  it('bundles the default film, TV and anime sources', () => {
+    expect(BUILTIN_DEFINITIONS.map((item) => item.name)).toEqual([
+      '电影天堂', '荐片APP', 'girigiri爱动漫', '毒舌03', 'HDmoli', '量子资源', '如意资源', '人人影视PRO',
+    ]);
     for (const definition of BUILTIN_DEFINITIONS) {
       const meta = parseScriptMeta(getBuiltinScript(definition.fileName), definition.name);
-      expect(meta.name.length).toBeGreaterThan(0);
+      expect(meta.name).toBe(definition.name);
       expect(meta.version).toMatch(/^\d+\.\d+\.\d+$/);
     }
   });

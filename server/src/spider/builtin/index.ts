@@ -5,8 +5,8 @@ export interface BuiltinSourceDefinition {
   name: string;
   group: string;
   fileName: string;
-  scriptUrl: string;
-  repoPath: string;
+  scriptUrl?: string;
+  repoPath?: string;
   indexs: boolean;
   description: string;
 }
@@ -70,6 +70,36 @@ export const BUILTIN_DEFINITIONS: BuiltinSourceDefinition[] = [
     repoPath: '影视/采集/HDmoli.js',
     indexs: true,
     description: '电影 / 剧集 / 动画 · 片源提供部分豆瓣评分 · 来源 Silent1566/OmniBox-Spider',
+  },
+  {
+    id: 'liangzi',
+    name: '量子资源',
+    group: '内置 / 采集',
+    fileName: 'liangzi.js',
+    indexs: true,
+    description: '电影 / 电视剧 · 按类型浏览 · 支持 HLS 直链',
+  },
+  {
+    id: 'ruyi',
+    name: '如意资源',
+    group: '内置 / 采集',
+    fileName: 'ruyi.js',
+    scriptUrl:
+      'https://raw.githubusercontent.com/Silent1566/OmniBox-Spider/main/%E5%BD%B1%E8%A7%86/%E9%87%87%E9%9B%86/%E5%A6%82%E6%84%8F%E8%B5%84%E6%BA%90.js',
+    repoPath: '影视/采集/如意资源.js',
+    indexs: true,
+    description: '电影 / 剧集 / 综艺 / 动漫 · 来源 Silent1566/OmniBox-Spider',
+  },
+  {
+    id: 'renren-pro',
+    name: '人人影视PRO',
+    group: '内置 / 综合',
+    fileName: 'renren-pro.js',
+    scriptUrl:
+      'https://raw.githubusercontent.com/Silent1566/OmniBox-Spider/main/%E5%BD%B1%E8%A7%86/%E9%87%87%E9%9B%86/%E4%BA%BA%E4%BA%BA%E5%BD%B1%E8%A7%86PRO.js',
+    repoPath: '影视/采集/人人影视PRO.js',
+    indexs: true,
+    description: '综合影视库 · 电影 / 剧集 · 来源 Silent1566/OmniBox-Spider',
   },
 ];
 

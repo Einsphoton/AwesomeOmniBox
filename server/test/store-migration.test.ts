@@ -52,3 +52,16 @@ describe('legacy source cleanup', () => {
     expect(store.data.legacyCleanupVersion).toBe(1);
   });
 });
+
+describe('builtin registration', () => {
+  it('registers a local builtin without adopting an unrelated source with no repository path', async () => {
+    const { seedBuiltinSources, getSource } = await import('../src/services/sources');
+    seedBuiltinSources();
+    expect(getSource('custom')).toMatchObject({ name: '热播', builtin: false });
+    expect(getSource('liangzi')).toMatchObject({ name: '量子资源', enabled: true, indexs: true, builtin: true });
+    expect(getSource('liangzi')?.scriptUrl).toBeUndefined();
+
+    seedBuiltinSources();
+    expect(store.data.sources.filter((item) => item.id === 'liangzi')).toHaveLength(1);
+  });
+});

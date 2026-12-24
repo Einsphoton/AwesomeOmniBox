@@ -99,9 +99,11 @@ function SourceRow({
         <button type="button" className="icon-btn" onClick={onEnv} title="环境变量">
           <KeyRound size={16} />
         </button>
-        <button type="button" className="icon-btn" onClick={onRefresh} title="从远端更新" disabled={isBusy}>
-          <RefreshCw size={16} />
-        </button>
+        {(source.scriptUrl || (source.repo && source.repoPath)) && (
+          <button type="button" className="icon-btn" onClick={onRefresh} title="从远端更新" disabled={isBusy}>
+            <RefreshCw size={16} />
+          </button>
+        )}
         <button type="button" className="icon-btn" onClick={() => onMove(-1)} title="上移" disabled={isFirst}>
           <ArrowUp size={16} />
         </button>

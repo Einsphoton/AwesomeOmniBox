@@ -99,8 +99,7 @@ export function seedDemoSource(): void {
 
 
 /**
- * Seeds the bundled first-party sources (currently 电影天堂). They are kept
- * available for automatic updates, but the user can still disable them.
+ * Registers bundled sources and adopts any existing imports of their scripts.
  */
 export function seedBuiltinSources(): void {
   const now = new Date().toISOString();
@@ -108,10 +107,12 @@ export function seedBuiltinSources(): void {
     const text = getBuiltinScript(definition.fileName);
     const meta = parseScriptMeta(text, definition.name);
     const byId = getSource(definition.id);
-    const byPath = store.data.sources.find(
-      (source) => source.repoPath === definition.repoPath,
-    );
+    const byPath = definition.repoPath
+      ? store.data.sources.find((source) => source.repoPath === definition.repoPath)
+      : undefined;
     const existing = byId || byPath;
+    const repo = definition.repoPath ? 'Silent1566/OmniBox-Spider' : undefined;
+    const statusMessage = definition.scriptUrl ? '内置片源 · 已启用自动更新' : '内置片源';
 
     if (!existing) {
       const scriptPath = writeScript(definition.id, text);
@@ -123,7 +124,7 @@ export function seedBuiltinSources(): void {
         version: meta.version,
         description: definition.description,
         author: meta.author,
-        repo: 'Silent1566/OmniBox-Spider',
+        repo,
         repoPath: definition.repoPath,
         scriptUrl: definition.scriptUrl,
         indexs: definition.indexs,
@@ -136,12 +137,12 @@ export function seedBuiltinSources(): void {
         scriptPath,
         status: {
           ok: true,
-          message: '内置片源 · 已启用自动更新',
+          message: statusMessage,
           checkedAt: now,
         },
         createdAt: now,
         updatedAt: now,
-        lastCheckedAt: now,
+        lastCheckedAt: definition.scriptUrl ? now : undefined,
       });
       continue;
     }
@@ -160,16 +161,16 @@ export function seedBuiltinSources(): void {
     existing.name = existing.name || meta.name || definition.name;
     existing.group = existing.group || definition.group;
     existing.description = existing.description || definition.description;
-    existing.repo = existing.repo || 'Silent1566/OmniBox-Spider';
+    existing.repo = existing.repo || repo;
     existing.repoPath = existing.repoPath || definition.repoPath;
     existing.scriptUrl = existing.scriptUrl || definition.scriptUrl;
     existing.builtin = true;
     existing.status = existing.status || {
       ok: true,
-      message: '内置片源 · 已启用自动更新',
+      message: statusMessage,
       checkedAt: now,
     };
-    existing.lastCheckedAt = existing.lastCheckedAt || now;
+    if (existing.scriptUrl) existing.lastCheckedAt = existing.lastCheckedAt || now;
     store.upsertSource(existing);
   }
   store.flush();
